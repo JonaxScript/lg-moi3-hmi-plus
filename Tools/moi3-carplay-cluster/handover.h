@@ -29,7 +29,7 @@
  *                     port is absent; 0 when held, invalid, or unconfirmed.
  *
  * Endpoint and filesystem overrides (production defaults in parentheses):
- *   MOI3_HANDOVER_RSI       (127.0.0.1) RSI host; MIB3_DLV_RSI also accepted
+ *   MOI3_HANDOVER_RSI       (127.0.0.1, else ::1) RSI host; MIB3_DLV_RSI also accepted
  *   MOI3_HANDOVER_RSI_PORT  (49600)     RSI port; MIB3_DLV_DMP also accepted
  *   MOI3_HANDOVER_LOG_PORT  (54321)     MS-S live HTTP log
  *   MOI3_HANDOVER_PROC      (/proc)     procfs root for port/port_free/interface

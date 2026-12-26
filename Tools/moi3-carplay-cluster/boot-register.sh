@@ -12,10 +12,12 @@ grep -Fqx "allow $release" /run/hmiplus/boot-health.gate || exit 0
 python -B "$cluster/activate.py" --check || { echo 'CARPLAY_SKIPPED unknown firmware'; exit 0; }
 
 # An installer older than this release stages unknown files without execute
-# permission. Set the mode and label again here so its update still works.
+# permission. Set the label and mode here so its update still works. Leave
+# correct files alone: /vw can be read-only during boot.
 for name in carplay-supervisor carplay-sender; do
  [ -f "$cluster/$name" ] && [ ! -L "$cluster/$name" ] || { echo "CARPLAY_SKIPPED missing $name"; exit 0; }
- chmod 755 "$cluster/$name" && chsmack -a common::bin "$cluster/$name" ||
+ [ -x "$cluster/$name" ] ||
+  { chsmack -a common::bin "$cluster/$name" && chmod 755 "$cluster/$name"; } ||
   { echo "CARPLAY_SKIPPED cannot prepare $name"; exit 0; }
 done
 

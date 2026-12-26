@@ -40,7 +40,6 @@
 #define NAV_SURFACE_SLOT "33"
 #define MSS_NAME         "multi-screen-server"
 
-#define DEFAULT_RSI_HOST "127.0.0.1"
 #define DEFAULT_RSI_PORT 49600
 #define DEFAULT_GROUP_DST "ff14::2:4"
 #define DEFAULT_GROUP_PORT 42800
@@ -796,22 +795,12 @@ static int stream_port(json_object *v)
     return port > 0 && port <= 65535 ? (int)port : 0;
 }
 
-static int rsi_host_port(char *host, size_t host_cap, int *port)
+/* service: the port to reach, or 0 for the RSI port itself. */
+static int rsi_host_port(char *host, size_t host_cap, int *port, int service)
 {
     const char *h = env_nonempty("MOI3_HANDOVER_RSI");
     if (!h)
         h = env_nonempty("MIB3_DLV_RSI");
-    if (!h)
-        h = DEFAULT_RSI_HOST;
-    if (strlen(h) >= host_cap)
-        return -1;
-    for (const char *p = h; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (!(isalnum(c) || c == '.' || c == ':' || c == '-' || c == '[' || c == ']'))
-            return -1;
-    }
-    if (copy_str(host, host_cap, h) != 0)
-        return -1;
     int p = DEFAULT_RSI_PORT;
     const char *ps = env_nonempty("MOI3_HANDOVER_RSI_PORT");
     if (!ps)
@@ -825,7 +814,12 @@ static int rsi_host_port(char *host, size_t host_cap, int *port)
         p = (int)n;
     }
     *port = p;
-    return 0;
+    if (!h)
+        h = rsi_loopback(service ? service : p);
+    for (const char *c = h; *c; c++)
+        if (!(isalnum((unsigned char)*c) || strchr(".:-[]", *c)))
+            return -1;
+    return copy_str(host, host_cap, h);
 }
 
 static long long request_deadline(long long action_deadline)
@@ -839,7 +833,7 @@ static int request(const char *method, const char *path, const char *body,
 {
     char host[256];
     int port;
-    if (rsi_host_port(host, sizeof(host), &port)) return -1;
+    if (rsi_host_port(host, sizeof(host), &port, 0)) return -1;
     return rsi_request(host, port, method, path, body, request_deadline(deadline),
                        RESPONSE_CAP, result);
 }
@@ -1136,10 +1130,10 @@ static int log_open(struct share_log *log, long long deadline)
 {
     char host[256];
     int port;
-    if (rsi_host_port(host, sizeof(host), &port)) return -1;
     const char *p = env_nonempty("MOI3_HANDOVER_LOG_PORT");
     long logport = p ? strtol(p, NULL, 10) : 54321;
-    if ((p && !all_digits(p)) || logport < 1 || logport > 65535) return -1;
+    if ((p && !all_digits(p)) || logport < 1 || logport > 65535 ||
+        rsi_host_port(host, sizeof(host), &port, (int)logport)) return -1;
     log->easy = rsi_open(host, (int)logport, "/");
     if (!log->easy) return -1;
     log->multi = curl_multi_init();

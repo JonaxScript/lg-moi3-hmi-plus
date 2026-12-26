@@ -16,6 +16,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,18 +46,20 @@ static int wfull(int fd, const void *buf, usize n){
 /* The factory libcurl predates WebSocket support. Keep the two RSI
  * subscriptions independent from the short-lived renderer GETs. */
 static int ws_open(const char *host, int port, const char *path){
-  struct sockaddr_in sa = {.sin_family = AF_INET, .sin_port = htons(port)};
-  if (inet_pton(AF_INET, host, &sa.sin_addr) != 1) return -1;
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons(port)};
+  struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(port)};
+  int six = strchr(host, ':') != NULL;
+  if (inet_pton(six ? AF_INET6 : AF_INET, host, six ? (void *)&v6.sin6_addr : (void *)&v4.sin_addr) != 1) return -1;
+  int fd = socket(six ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return -1;
   struct timeval timeout = {.tv_sec = 5};
   if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
-      connect(fd, (struct sockaddr *)&sa, sizeof(sa))) goto fail;
+      connect(fd, six ? (struct sockaddr *)&v6 : (struct sockaddr *)&v4, six ? sizeof(v6) : sizeof(v4))) goto fail;
   char req[640], resp[512];
   int n = snprintf(req, sizeof(req),
-      "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+      "GET %s HTTP/1.1\r\nHost: %s%s%s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
       "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
-      "Sec-WebSocket-Protocol: rsi\r\n\r\n", path, host);
+      "Sec-WebSocket-Protocol: rsi\r\n\r\n", path, six ? "[" : "", host, six ? "]" : "");
   if (n <= 0 || (size_t)n >= sizeof(req) || !wfull(fd, req, n)) goto fail;
   /* Do not consume the first frame if it arrives with the upgrade. */
   for (size_t used = 0; used < sizeof(resp)-1; ) {
@@ -318,7 +321,7 @@ static int main_watch(const char *host, int port, int use_renderers, int dump, i
   w[nw].path = "/maprenderer/discreteInputs"; w[nw].kind = 0; w[nw].fd = -1; w[nw].last_try_ms = 0; nw++;
   if (use_renderers){ w[nw].path = "/maprenderer/renderers"; w[nw].kind = 1; w[nw].fd = -1; w[nw].last_try_ms = 0; nw++; }
   for (i = 0; i < nw; i++){
-    w[i].fd = ws_open(host, port, w[i].path);
+    w[i].fd = ws_open(host ? host : rsi_loopback(port), port, w[i].path);
     w[i].last_try_ms = mono_ms();
     if (w[i].fd < 0) L("ws", w[i].path);
     else fprintf(stderr, "[wheel] ws: %s open\n", w[i].path);
@@ -333,7 +336,7 @@ static int main_watch(const char *host, int port, int use_renderers, int dump, i
         s64 t = mono_ms();
         if (t - w[i].last_try_ms >= 2000){
           w[i].last_try_ms = t;
-          w[i].fd = ws_open(host, port, w[i].path);
+          w[i].fd = ws_open(host ? host : rsi_loopback(port), port, w[i].path);
           if (w[i].fd >= 0) L("ws reconnected", w[i].path);
         }
         continue;
@@ -358,7 +361,7 @@ static int main_watch(const char *host, int port, int use_renderers, int dump, i
       s64 t = mono_ms();
       if (use_renderers && poll_ms > 0 && t >= next_poll){
         next_poll = t + poll_ms;
-        if (poll_renderers(host, port, invert, &accepted, &steps)){
+        if (poll_renderers(host ? host : rsi_loopback(port), port, invert, &accepted, &steps)){
           if (once && accepted >= once) goto done;
         }
       }
@@ -378,10 +381,11 @@ done:
  * cluster stream. Reconnect RSI subscriptions independently. */
 int wheel_main(void)
 {
-  const char *host = "127.0.0.1";
+  const char *host = NULL;   /* whichever loopback address answers */
   int port = 49500;
   int use_renderers = 1, dump = 1, invert = 0, once = 0, poll_ms = 250;
   g_sockpath = ZOOM_SOCKET;
-  fprintf(stderr, "[wheel] rsi=%s:%d socket=%s\n", host, port, g_sockpath);
+  signal(SIGPIPE, SIG_IGN);  /* a restarted receiver closes the inbox; emit() reconnects */
+  fprintf(stderr, "[wheel] rsi=%s:%d socket=%s\n", rsi_loopback(port), port, g_sockpath);
   return main_watch(host, port, use_renderers, dump, invert, once, poll_ms);
 }
