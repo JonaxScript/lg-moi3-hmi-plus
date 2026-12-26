@@ -47,7 +47,12 @@ public final class HmiPlusSettings {
         }
     }
     static int destination(int kind){return kind==CREDITS?ClusterSettingsNavigation.CREDITS:kind==DISPLAY?ClusterSettingsNavigation.TILES:kind==MAPS?ClusterSettingsNavigation.CLUSTER:kind==VEHICLE?ClusterSettingsNavigation.VEHICLE:ClusterSettingsNavigation.TOOLBOX;}
-    static String title(int page){return page==ClusterSettingsNavigation.CREDITS?label(CREDITS):page==ClusterSettingsNavigation.HOME?"HMI+":label(page==ClusterSettingsNavigation.TILES?DISPLAY:page==ClusterSettingsNavigation.CLUSTER?MAPS:page==ClusterSettingsNavigation.VEHICLE?VEHICLE:UPDATES);}
+    static String title(int page){
+        if(page==ClusterSettingsNavigation.AA_PAGE)return text("maps.androidAutoSettings");
+        if(page==ClusterSettingsNavigation.CARPLAY_PAGE)return text("maps.carplaySettings");
+        if(page==ClusterSettingsNavigation.CARPLAY_SAFE_AREA_PAGE)return text("maps.carplaySafeArea");
+        return page==ClusterSettingsNavigation.CREDITS?label(CREDITS):page==ClusterSettingsNavigation.HOME?"HMI+":label(page==ClusterSettingsNavigation.TILES?DISPLAY:page==ClusterSettingsNavigation.CLUSTER?MAPS:page==ClusterSettingsNavigation.VEHICLE?VEHICLE:UPDATES);
+    }
     static void nativeNavigation(){
         try{Class.forName("LocalScreens").getMethod("requestNavCustomization").invoke(null);}
         catch(ReflectiveOperationException failure){System.err.println("[LOCAL NAV CUSTOMIZATION] "+failure);}
