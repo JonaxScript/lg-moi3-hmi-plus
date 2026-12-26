@@ -24,6 +24,12 @@
 #define STATE CP_RUN "/sender.state"
 #define CONTROL CP_RUN "/sender.ctl"
 #define READY CP_RUN "/ready"
+/* The installer labels /run/hmiplus for the HMI and it already reads status
+ * there. Mirror the marker so availability does not depend on the label that
+ * systemd gives RuntimeDirectory. */
+#ifndef HMI_READY
+#define HMI_READY "/run/hmiplus/carplay-ready"
+#endif
 #define PARKED CP_RUN ".parked"  /* survives systemd RuntimeDirectory cleanup */
 #define SENDER "./carplay-sender"
 #define GUARD "/tmp/moi3-aa-cluster/guard.status"
@@ -100,6 +106,24 @@ static int run(char *const argv[], char *reply, size_t size, int timeout_ms)
     return ok ? 0 : -1;
 }
 
+static int smack(const char *label, const char *path)
+{
+    return access("/smack/load2", F_OK) ? 0 :
+        run((char *[]){"chsmack", "-a", (char *)label, (char *)path, NULL}, NULL, 0, 2000);
+}
+
+static void withdraw(void) { unlink(HMI_READY); unlink(READY); }
+
+/* Only READY is required. A failed mirror merely hides the CarPlay choice. */
+static int announce(void)
+{
+    if (publish(READY, "1\n", 2)) return -1;
+    if (smack("hmi::app", READY)) fprintf(stderr, "[CARPLAY] ready marker label failed\n");
+    if (publish(HMI_READY, "1\n", 2) || smack("hmi::app", HMI_READY))
+        fprintf(stderr, "[CARPLAY] HMI marker failed\n");
+    return 0;
+}
+
 static int restore(void)
 {
     char text[16];
@@ -139,9 +163,7 @@ static int monitor(void)
     struct passwd *account = getpwnam("sint_sec_carplay_display");
     if (!account || lstat(MIB3_HELP_SOCK_DEFAULT, &st) || !S_ISSOCK(st.st_mode) ||
         chmod(MIB3_HELP_SOCK_DEFAULT, 0600) || lchown(MIB3_HELP_SOCK_DEFAULT, account->pw_uid, -1)) return -1;
-    if (!access("/smack/load2", F_OK) && run((char *[]){"chsmack", "-a", "carplay::app",
-        MIB3_HELP_SOCK_DEFAULT, NULL}, NULL, 0, 2000)) return -1;
-    return 0;
+    return smack("carplay::app", MIB3_HELP_SOCK_DEFAULT) ? -1 : 0;
 }
 
 static int enable(void)
@@ -332,9 +354,9 @@ int main(int argc, char **argv)
 {
     signal(SIGTERM, stop);
     signal(SIGINT, stop);
-    unlink(READY);
+    withdraw();
     if (argc == 2 && !strcmp(argv[1], "--restore")) return release() != 0;
-    if (argc != 1 || release() || publish(READY, "1\n", 2)) return 1;
+    if (argc != 1 || release() || announce()) return 1;
     while (!stopping) {
         if (!sender && restore()) { sleep(2); continue; }
         struct selection wanted;
@@ -362,6 +384,6 @@ int main(int argc, char **argv)
         }
         usleep(200000);
     }
-    unlink(READY);
+    withdraw();
     return release() != 0;
 }
