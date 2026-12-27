@@ -26,7 +26,7 @@ from classrefs import info  # noqa: E402
 import module_tools  # noqa: E402
 
 RELEASE_SHA256 = 'a3f914cc1c78204bd4d1d320436537d2d4cbf549f26b35f275c20b9c645116b1'
-OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-usb53cp2-v1-21-carplay-mu1989', 2026121455
+OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-usb53cp4-v1-21-carplay-mu1989', 2026121457
 OVERLAY = REPO / 'Tools/hmi-local/overlay/performance'
 SOURCES = OVERLAY / 'src/moi3/performance'
 I18N = 'moi3/tile-runtime/i18n/'
@@ -259,17 +259,29 @@ def patch_engine_text(text):
                 "elif base in ('cluster-live-guarded', 'cluster-settings-validator', 'carplay-supervisor', 'carplay-sender'):", 'engine labels')
     text = once(text, "self.p('/run/hmiplus/boot-health.gate'), self.p('/run/hmiplus/boot-health.log')]",
                 "self.p('/run/hmiplus/boot-health.gate'), self.p('/run/hmiplus/boot-health.log'),\n"
-                "                    self.p('/run/hmiplus-carplay/sender.state'), self.p('/vw/moi3-hmi-trial/map-selection.ini'),\n"
+                "                    self.p('/run/hmiplus-carplay/sender.state'), self.p('/run/hmiplus-carplay.log'),\n"
+                "                    self.p('/run/hmiplus-carplay.log.first'), self.p('/run/hmiplus-carplay-receiver/receiver.log'),\n"
+                "                    self.p('/vw/moi3-hmi-trial/map-selection.ini'),\n"
                 "                    self.p('/vw/moi3-hmi-trial/map-sources.ini'), self.p('/vw/moi3-hmi-trial/carplay.ini')]", 'engine diagnostics')
     return once(text, "        return self.emit('complete', 'HMI+ diagnostics saved to USB', message_id='diagnostics')\n",
-                "        # The CarPlay worker logs to the journal only. A missing tool must not fail the export.\n"
-                "        for unit in ('hmiplus-carplay-cluster', 'carplay'):\n"
+                "        # State of the CarPlay cluster map, only read. A failing command must not fail the export.\n"
+                "        rsi = ['curl', '-g', '-sS', '-m', '3', 'http://[::1]:49600/displaymanagement/']\n"
+                "        for name, command in (\n"
+                "                ('carplay-services.txt', ['systemctl', 'show', 'hmiplus-carplay-cluster.service', 'carplay.service', '-p',\n"
+                "                                          'Id,ActiveState,SubState,MainPID,ExecMainCode,ExecMainStatus,FailureAction']),\n"
+                "                ('display-displays.json', rsi[:-1]+[rsi[-1]+'displays']),\n"
+                "                ('display-streams.json', rsi[:-1]+[rsi[-1]+'streamParameters']),\n"
+                "                ('display-surfaces.json', rsi[:-1]+[rsi[-1]+'renderingSurfaces']),\n"
+                "                ('udp6.txt', ['cat', '/proc/net/udp6']),\n"
+                "                ('carplay-smack.txt', ['sh', '-c', \"dmesg | grep -a 'lsm=SMACK' | grep -aE 'carplay|hmiplus' | tail -n 200\"])):\n"
                 "            try:\n"
-                "                log = self.runner(['journalctl', '-b', '--no-pager', '-n', '3000', '-u', unit+'.service'])\n"
-                "                atomic(os.path.join(output, unit+'.log'), (log or '')[-512*1024:])\n"
-                "            except (Stop, IOError, OSError, ValueError):\n"
-                "                pass\n"
-                "        return self.emit('complete', 'HMI+ diagnostics saved to USB', message_id='diagnostics')\n", 'engine journal')
+                "                atomic(os.path.join(output, name), (self.runner(command, timeout=8) or '')[-512*1024:])\n"
+                "            except (Stop, IOError, OSError, ValueError) as error:\n"
+                "                try:\n"
+                "                    atomic(os.path.join(output, name), 'Not available: %r\\n' % (error.args,))\n"
+                "                except (Stop, IOError, OSError, ValueError):\n"
+                "                    pass\n"
+                "        return self.emit('complete', 'HMI+ diagnostics saved to USB', message_id='diagnostics')\n", 'engine state')
 
 
 def like(sample, text):

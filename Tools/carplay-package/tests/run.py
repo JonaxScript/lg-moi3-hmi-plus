@@ -31,9 +31,9 @@ def run(*command, **options):
     return result.stdout
 
 
-def docker(*arguments, mounts=(), platform='linux/arm64', net='none'):
+def docker(*arguments, mounts=(), platform='linux/arm64', net='none', options=()):
     volumes = [part for source, target in mounts for part in ('-v', f'{source}:{target}')]
-    return run('docker', 'run', '--rm', '--platform', platform, '--cap-add', 'NET_ADMIN', '--network', net, *volumes, *arguments)
+    return run('docker', 'run', '--rm', '--platform', platform, '--cap-add', 'NET_ADMIN', '--network', net, *options, *volumes, *arguments)
 
 
 def last(text):
@@ -68,6 +68,7 @@ def main():
     p.add_argument('package')
     p.add_argument('--jdk', required=True, help='JDK folder')
     p.add_argument('--zig', required=True)
+    p.add_argument('--firmware', help='folder or Docker volume with the file system of your own head unit, only read: also drive with its real display service')
     p.add_argument('--keep', help='keep the work folder here')
     a = p.parse_args()
     a.package = Path(a.package).resolve()
@@ -81,16 +82,19 @@ def main():
         docker('alpine:3.22', 'sh', '-c', CLIPS, mounts=[(clips, '/clips')], platform=native, net='bridge')
         run(a.zig, 'cc', '-target', 'aarch64-linux-gnu.2.17', '-O2', '-shared', '-fPIC', '-o', clips / 'qemu_gap.so', HERE / 'sim/qemu_gap.c', '-ldl')
 
-        def drive(name, *arguments):
+        def drive(name, *arguments, mounts=(), options=()):
             (work / 'out' / name).mkdir(parents=True)
             return [last(docker(IMAGE, 'python3', '/t/drive.py', *arguments,
-                                mounts=[(a.package, '/package.zip:ro'), (clips, '/clips:ro'), (HERE / 'sim', '/t:ro'), (work / 'out' / name, '/out')]))]
+                                mounts=[(a.package, '/package.zip:ro'), (clips, '/clips:ro'), (HERE / 'sim', '/t:ro'), (work / 'out' / name, '/out'), *mounts], options=options))]
 
         def engine(python):
             return [last(docker(IMAGE, python, '/t/engine_check.py', '/package.zip', '/tmp/w', mounts=[(a.package, '/package.zip:ro'), (HERE, '/t:ro')]))]
         with ThreadPoolExecutor(6) as pool:
             jobs = [pool.submit(settings, a, work), pool.submit(engine, 'python'), pool.submit(engine, 'python3'),
                     pool.submit(drive, 'ipv4', '127.0.0.1'), pool.submit(drive, 'ipv6', '::1'), pool.submit(drive, 'silent', '127.0.0.1', 'silent')]
+            if a.firmware:
+                jobs.append(pool.submit(drive, 'factory', '::1', 'factory', mounts=[(a.firmware, '/firmware:ro')],
+                                        options=['--cap-add', 'SYS_ADMIN', '--tmpfs', '/firmware/run', '--tmpfs', '/firmware/tmp']))
             for job in jobs:
                 print('\n'.join(job.result()), flush=True)
         print(last(docker('alpine:3.22', 'sh', '-c', DECODE, mounts=[(work / 'out', '/out:ro')], platform=native, net='bridge')))

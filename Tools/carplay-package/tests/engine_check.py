@@ -19,16 +19,16 @@ for name in ('boot-register.sh', 'boot-register-map.sh'):
 engine = {'__file__': os.path.join(usb, 'installer/engine.py'), '__name__': 'engine'}
 with open(engine['__file__'], 'rb') as f:
     exec(compile(f.read(), engine['__file__'], 'exec'), engine)
-labels, journal = {}, [u'Gr\xfc\xdfe [wheel]\n']
+labels, answers = {}, [u'Gr\xfc\xdfe {"data":[]}\n']
 
 
 def runner(args, timeout=60):
     if args[0] == 'chsmack':
         labels[args[-1]] = args[1:-1]
-    elif args[0] == 'journalctl':
-        if not journal:
-            raise engine['Stop']('no journal')
-        return journal[0]
+    elif args[0] in ('curl', 'cat', 'systemctl') or args[:2] == ['sh', '-c'] and 'dmesg' in args[2]:
+        if not answers:
+            raise engine['Stop']('no answer')
+        return answers[0]
     elif args[0].endswith('hmi/validate.sh'):
         return '[HMI+ VALIDATED]'
     return ''
@@ -57,12 +57,20 @@ with io.open(os.path.join(device.home, 'current'), 'w') as f:
     f.write(u'' + os.path.basename(release))
 with io.open(os.path.join(root, 'vw/moi3-hmi-trial/carplay.ini'), 'w') as f:
     f.write(u'center=0\n')
+os.makedirs(os.path.join(root, 'run/hmiplus-carplay-receiver'))
+for name in ('hmiplus-carplay.log', 'hmiplus-carplay.log.first', 'hmiplus-carplay-receiver/receiver.log'):
+    with io.open(os.path.join(root, 'run', name), 'w') as f:
+        f.write(u'' + name)
 device.diagnostics()
 folder = next(os.path.join(usb, 'logs', n) for n in os.listdir(os.path.join(usb, 'logs')) if n[0] == '2')
 saved = os.listdir(folder)
-assert {'carplay.ini', 'carplay.log', 'hmiplus-carplay-cluster.log', 'installed.json'} <= set(saved), saved
-assert io.open(os.path.join(folder, 'carplay.log'), encoding='utf-8').read() == journal[0]
-del journal[:]
+assert {'carplay.ini', 'hmiplus-carplay.log', 'hmiplus-carplay.log.first', 'receiver.log', 'carplay-services.txt', 'carplay-smack.txt', 'udp6.txt',
+        'display-displays.json', 'display-streams.json', 'display-surfaces.json', 'installed.json'} <= set(saved), saved
+assert io.open(os.path.join(folder, 'display-surfaces.json'), encoding='utf-8').read() == answers[0]
+del answers[:]
 shutil.rmtree(os.path.join(usb, 'logs'))
-device.diagnostics()        # no journalctl on the unit: the export still succeeds
+device.diagnostics()        # no command answers: the export still succeeds and says why
+folder = next(os.path.join(usb, 'logs', n) for n in os.listdir(os.path.join(usb, 'logs')) if n[0] == '2')
+for name in ('carplay-services.txt', 'display-surfaces.json', 'udp6.txt'):
+    assert io.open(os.path.join(folder, name), encoding='utf-8').read().startswith('Not available: '), name
 print('ENGINE_OK python %d.%d %s' % (sys.version_info[0], sys.version_info[1], os.path.basename(release)))
