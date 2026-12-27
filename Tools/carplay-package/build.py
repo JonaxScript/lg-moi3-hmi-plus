@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the CarPlay cluster package from the official HMI+ 1.21 USB53 release.
+"""Build the CarPlay cluster and hybrid tile package from the official HMI+ 1.21 USB53 release.
 
 Everything that is not listed in EXPECTED_CHANGES stays byte-identical to the release.
 See README.md for the inputs."""
@@ -26,13 +26,19 @@ from classrefs import info  # noqa: E402
 import module_tools  # noqa: E402
 
 RELEASE_SHA256 = 'a3f914cc1c78204bd4d1d320436537d2d4cbf549f26b35f275c20b9c645116b1'
-OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-usb53cp2-v1-21-carplay-mu1989', 2026121455
+OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-usb53cp3-v1-21-carplay-mu1989', 2026121456
 OVERLAY = REPO / 'Tools/hmi-local/overlay/performance'
 SOURCES = OVERLAY / 'src/moi3/performance'
 I18N = 'moi3/tile-runtime/i18n/'
 WORKER = REPO / 'Tools/moi3-carplay-cluster'
 JAVA = ('CarplaySettings', 'MapSourceSettings', 'ClusterMapSettings', 'ClusterPixelControl',
-        'ClusterSettingsNavigation', 'HmiPlusSettings', 'TileSettingsPanel')
+        'ClusterSettingsNavigation', 'HmiPlusSettings', 'TileSettingsPanel',
+        'HybridState', 'HybridTap', 'HybridGoal', 'HybridControl', 'HybridMemory', 'HybridVehicle', 'HybridTile', 'HybridPage',
+        'NativePerformance', 'NativeTileSpec', 'PerformanceExtension', 'PerformancePage', 'NativePerformanceGate', 'TilePageVisibility', 'TileIcons')
+NEW_TEXT = re.compile(rb'(maps\.|tile\.(group\.Hybrid|page\.hybrid\w+|hybrid\.\w+)=)')
+NEW_TEXTS = 28 + 12
+TILE_FILES = {'META-INF/APP-UI.SEAT-FactoryHybridTile.MF': 'resources/META-INF/APP-UI.SEAT-FactoryHybridTile.MF',
+              'moi3/performance/icons/hybrid.png': 'assets/hybrid.png'}
 CLUSTER_NEW = ('carplay-supervisor', 'carplay-sender', 'carplay-receiver.so', 'activate.py', 'boot-register-map.sh')
 EXPECTED_CHANGES = {'CHANGELOG.md', 'START_HERE.html', 'HMI+/package.json', 'HMI+/installer/engine.py',
                     'HMI+/system/cluster/SHA256SUMS', 'HMI+/system/cluster/boot-register.sh',
@@ -165,67 +171,74 @@ def native(zig, sources, work):
     return result
 
 
-def java(javac, hmi, work):
-    """Compile the changed settings classes against the shipped modules and signature stubs."""
-    stubs, stub_classes, classes = work / 'stubs', work / 'stub-classes', work / 'classes'
-    for folder in (stubs, stub_classes, classes):
-        folder.mkdir()
-    run(sys.executable, '-I', HERE / 'stubs.py', stubs)
-    options = ['--release', '8', '-Xlint:-options', '-encoding', 'UTF-8', '-proc:none', '-implicit:none']
-    run(javac, *options, '-d', stub_classes, *stubs.rglob('*.java'))
-    path = os.pathsep.join(map(str, [stub_classes, hmi / 'loader.jar', *sorted((hmi / 'modules').glob('*.jar'))]))
-    run(javac, *options, '-cp', path, '-d', classes, *(SOURCES / (name + '.java') for name in JAVA))
+def java(javac, hmi, supplier, stock, work):
+    """Compile the changed classes against the shipped modules and the JARs of the head unit."""
+    jars = sorted(supplier.rglob('*.jar'))
+    main = [jar for jar in jars if sha(jar.read_bytes()) == stock]
+    if not main:
+        fail(f'{supplier}: no JAR with SHA-256 {stock}, the main HMI JAR of software 1988 and 1989')
+    classes = work / 'classes'
+    classes.mkdir()
+    path = os.pathsep.join(map(str, [*main, *jars, hmi / 'loader.jar', *sorted((hmi / 'modules').glob('*.jar'))]))
+    run(javac, '--release', '8', '-Xlint:-options', '-encoding', 'UTF-8', '-proc:none', '-implicit:none', '-cp', path, '-d', classes,
+        *(SOURCES / (name + '.java') for name in JAVA))
     fresh = {p.relative_to(classes).as_posix(): p.read_bytes() for p in classes.rglob('*.class')}
-    check_references(hmi, fresh, {p.relative_to(stub_classes).as_posix()[:-6]: info(p.read_bytes()) for p in stub_classes.rglob('*.class')})
-    return fresh, classes, path
+    check_references(hmi, fresh, jars)
+    return fresh
 
 
-def check_references(hmi, fresh, stubs):
-    """The supplier JAR is not available here. Accept a supplier call only if shipped 1.21 code already makes it."""
-    shipped = {}
-    for jar in [hmi / 'loader.jar', *(hmi / 'modules').glob('*.jar')]:
+def read_classes(jars):
+    result = {}
+    for jar in jars:
         with zipfile.ZipFile(jar) as archive:
             for name in archive.namelist():
-                if name.endswith('.class'):
-                    entry = info(archive.read(name))
-                    shipped[entry['name']] = entry
+                if name.endswith('.class') and name[:-6] not in result:
+                    result[name[:-6]] = archive.read(name)
+    return result
+
+
+def check_references(hmi, fresh, jars):
+    """Every class, field and method in use must exist in the shipped modules or in the head unit's JARs."""
+    supplier = read_classes(jars)
+    shipped = {name: info(data) for name, data in read_classes([hmi / 'loader.jar', *(hmi / 'modules').glob('*.jar')]).items()}
     new = {name[:-6]: info(data) for name, data in fresh.items()}
     stale = [n for n in shipped if n not in new and any(n.startswith(f'moi3/performance/{j}$') for j in JAVA)]
     if stale:
         fail(f'shipped inner classes would go stale: {stale}')
-    merged, proven = {**shipped, **new}, {ref for entry in shipped.values() for ref in entry['refs']}
+    known = {**shipped, **new}
 
-    def parents(name):
-        todo, seen = [name], []
+    def entry(name):
+        if name not in known:
+            known[name] = info(supplier[name]) if name in supplier else None
+        return known[name]
+
+    def resolves(ref):
+        todo, seen = [ref[0]], set()
         while todo:
             at = todo.pop(0)
-            entry = merged.get(at) or stubs.get(at)
-            if at and at not in seen:
-                seen.append(at)
-                if entry:
-                    todo += [entry['super'], *entry['interfaces']]
-        return seen
-
-    def declared(ref):
-        return any((name, descriptor) == ref[2:4] and (kind == 'F') == (ref[1] == 'F') and bool(access & 8) == ref[4]
-                   for at in parents(ref[0]) if at in merged for kind, access, name, descriptor in merged[at]['members'])
-    names = {ref[1:] for ref in proven}
-    for name, entry in new.items():
-        for ref in entry['refs']:
-            if ref[0].startswith(('java/', '[')) or ref in proven:
+            if not at or at in seen:
                 continue
-            if ref[0] in merged and (ref[1] == 'T' or declared(ref)):
+            seen.add(at)
+            if at.startswith('java/'):
+                # javac compiled against the Java 8 API. A supplier class may inherit from there.
+                return True
+            found = entry(at)
+            if not found:
+                return False
+            if any((name, descriptor) == ref[2:4] and (kind == 'F') == (ref[1] == 'F') and bool(access & 8) == ref[4]
+                   for kind, access, name, descriptor in found['members']):
+                return True
+            todo += [*found['interfaces'], found['super']] if ref[1] == 'I' else [found['super'], *found['interfaces']]
+        return False
+    count = 0
+    for name, user in {**shipped, **new}.items():
+        for ref in user['refs']:
+            if ref[0].startswith(('java/', '[')) or name not in new and ref[0] not in new:
                 continue
-            # A call through one of our own subclasses is fine if shipped code makes the same call on such a type.
-            if ref[0] in merged and ref[1:] in names:
-                continue
-            fail(f'{name} uses an unproven supplier reference {ref}')
-    for name, entry in shipped.items():
-        if name not in new:
-            for ref in entry['refs']:
-                if ref[0] in new and ref[1] != 'T' and not declared(ref):
-                    fail(f'{name} no longer resolves {ref}')
-    print(f'  {len(new)} classes, every supplier reference already used by shipped 1.21 code')
+            count += 1
+            if not (entry(ref[0]) if ref[1] == 'T' else resolves(ref)):
+                fail(f'{name} uses {ref}, which does not exist')
+    print(f'  {len(new)} classes, {count} references resolved')
 
 
 def tile_runtime(old, fresh):
@@ -235,9 +248,14 @@ def tile_runtime(old, fresh):
         text = (OVERLAY / 'resources' / name).read_bytes().replace(b'\r\n', b'\n')
         shipped = members[name].replace(b'\r\n', b'\n').split(b'\n')
         added = [line for line in text.split(b'\n') if line not in shipped]
-        if [line for line in text.split(b'\n') if line in shipped] != shipped or len(added) != 28 or not all(line.startswith(b'maps.') for line in added):
-            fail(name + ': only the 28 new map strings may differ')
+        if [line for line in text.split(b'\n') if line in shipped] != shipped or len(added) != NEW_TEXTS or not all(map(NEW_TEXT.match, added)):
+            fail(f'{name}: only the {NEW_TEXTS} new map and hybrid strings may differ')
         members[name] = text
+    for name, source in TILE_FILES.items():
+        if name in members:
+            fail(f'{name} is already in the release')
+        data = (OVERLAY / source).read_bytes()
+        members[name] = data if name.endswith('.png') else data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
     members.update(fresh)
     output = io.BytesIO()
     with zipfile.ZipFile(output, 'w') as archive:
@@ -310,7 +328,7 @@ def assemble(files, binaries, runtime_jar, notes):
     heading, start = b'<h1>HMI+ 1.21 Beta</h1>', files['START_HERE.html']
     if start.count(heading) != 1:
         fail('START_HERE heading')
-    files['START_HERE.html'] = start.replace(heading, like(start, '<h1>HMI+ 1.21 Beta + CarPlay cluster (unofficial fork build)</h1>\n' + notes[1].rstrip('\n')))
+    files['START_HERE.html'] = start.replace(heading, like(start, '<h1>HMI+ 1.21 Beta + CarPlay cluster and hybrid tile (unofficial fork build)</h1>\n' + notes[1].rstrip('\n')))
     return files
 
 
@@ -348,6 +366,7 @@ def main():
     parser.add_argument('--release-zip', type=Path, required=True)
     parser.add_argument('--zig', required=True, help='zig 0.13.0')
     parser.add_argument('--javac', default='javac', help='JDK 9 or later')
+    parser.add_argument('--supplier', type=Path, required=True, help='folder with the JARs of your own head unit, only read')
     parser.add_argument('--sources', type=Path, required=True, help='folder with ' + ' and '.join(THIRD_PARTY))
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
@@ -366,8 +385,9 @@ def main():
                 (hmi / name[len('HMI+/system/hmi/'):]).write_bytes(data)
         print('Native worker')
         binaries = native(args.zig, args.sources, work)
-        print('Settings classes')
-        fresh, _, _ = java(args.javac, hmi, work)
+        print('Settings and tile classes')
+        stock = json.loads(original['HMI+/system/hmi/manifest.json'])['main_jar_sha256']
+        fresh = java(args.javac, hmi, args.supplier, stock, work)
     jar = tile_runtime(original['HMI+/system/hmi/modules/tile-runtime.jar'], fresh)
     notes = [(HERE / name).read_text(encoding='utf-8') for name in ('CHANGELOG-entry.md', 'START_HERE-entry.html')]
     files = assemble(original, binaries, jar, notes)

@@ -3,6 +3,7 @@ package moi3.performance;
 import moi3.i18n.HmiLanguage;
 
 import de.vw.mib.app.framework.assembly.*;
+import de.vw.mib.configuration.ConfigurationManager;
 import de.vw.mib.configuration.internal.CioIntentDataImpl;
 import java.lang.reflect.*;
 import java.util.*;
@@ -18,6 +19,7 @@ public final class NativePerformance {
     static final Map<String,NativePerformanceAdapter> adapters=new HashMap<String,NativePerformanceAdapter>();
     static final Map<String,NativePerformanceGate> gates=new HashMap<String,NativePerformanceGate>();
     static CioIdService cioIds;
+    private static int hybridFlag=-1;
     private static final Set<Object> expanded=Collections.newSetFromMap(new IdentityHashMap<Object,Boolean>());
     private static final Map<CioIntent,Long> visualized=new IdentityHashMap<>();
     private NativePerformance(){}
@@ -35,11 +37,14 @@ public final class NativePerformance {
             if(host==null)throw new IllegalStateException("SEAT home-screen host missing");
             List<AppDefinitionData> next=new ArrayList<AppDefinitionData>(Arrays.asList(host.getManagedHostedApps()));
             List<AppDefinitionData> added=new ArrayList<AppDefinitionData>();
+            hybridFlag=factoryHybridFlag(host);
             int slots=0;
             for(final AppDefinitionData donor:host.getManagedHostedApps())if("SEAT-CarTile".equals(donor.getAppName())) {
               slots++;
               for(final NativeTileSpec spec:NativeTileSpec.ALL){
                 if(!PerformanceExtension.enabled(spec.label))continue;
+                final int flag="Hybrid".equals(spec.label)?hybridFlag:-1;
+                if("Hybrid".equals(spec.label)&&flag==-1)continue;
                 final int slot=donor.getAppInstanceId();final String instance=spec.key(slot);
                 final String[] condition={donor.getStartCondition()};
                 final int uid=("Performance".equals(spec.label)?"moi3:factory-performance:"+slot:"moi3:factory-"+spec.label+":"+slot).hashCode();
@@ -58,7 +63,7 @@ public final class NativePerformance {
                         List<CioIntentData> cios=new ArrayList<CioIntentData>();
                         for(CioIntentData c:donor.getCioIntents()) {
                             String intent=c.getActionId()==0?instance:c.getActionId()==1?"Factory"+spec.label+"Entry_"+slot:"BindFactory"+spec.label+"_"+slot;
-                            cios.add(new CioIntentDataImpl((AppDefinitionData)self,c.getActionId(),c.getCioName(),c.getCioIntentClass(),c.getCioVisualizations(),intent,-1,c.getRank(),c.getUsage(),c.getForwardedCioIntentClassName(),c.getForwardedUsageName()));
+                            cios.add(new CioIntentDataImpl((AppDefinitionData)self,c.getActionId(),c.getCioName(),c.getCioIntentClass(),c.getCioVisualizations(),intent,c.getActionId()==0?flag:-1,c.getRank(),c.getUsage(),c.getForwardedCioIntentClassName(),c.getForwardedUsageName()));
                         }
                         return cios.toArray(new CioIntentData[cios.size()]);
                     }
@@ -73,6 +78,18 @@ public final class NativePerformance {
             expanded.add(provider);
             System.err.println("[NATIVE PERFORMANCE] Added "+added.size()+" enabled factory tiles; stock tiles retained");
         } catch(Exception failure){throw new IllegalStateException("Native Performance assembly failed",failure);}
+    }
+    /**
+     * The picker lists every registered tile, available or not. The factory therefore starts its own hybrid tile only
+     * with the vehicle feature flag for plug-in hybrids. Ours is registered with the same flag; -1 if there is none.
+     */
+    private static int factoryHybridFlag(AppDefinitionData host){
+        for(AppDefinitionData app:host.getManagedHostedApps())if("SEAT-CarHybridTile".equals(app.getAppName()))return app.getFeatureFlagId();
+        return -1;
+    }
+    static boolean plugInHybrid(){
+        ConfigurationManager configuration=service(ConfigurationManager.class);
+        return hybridFlag!=-1&&configuration!=null&&configuration.isFeatureFlagSet(hybridFlag);
     }
     static int saved(NativeTileSpec spec,int slot){NativePerformanceAdapter a=adapters.get(spec.key(slot));return a==null?0:a.page;}
     static void page(NativeTileSpec spec,int slot,int page){NativePerformanceAdapter a=adapters.get(spec.key(slot));if(a!=null)a.save(page);}

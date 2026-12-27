@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test a finished package: settings classes, settings parser, installer staging and a simulated drive.
+"""Test a finished package: settings classes, hybrid tile logic, settings parser, installer staging and a simulated drive.
 
 Needs a JDK (8 or newer), Zig and Docker with ARM64 emulation. Takes about two minutes."""
 import argparse
@@ -43,7 +43,7 @@ def last(text):
 def settings(a, work):
     """The packaged classes write every scene; the worker's parser must read the same values."""
     hmi, stubs, out = work / 'hmi', work / 'stubs', work / 'java'
-    for folder in (hmi, stubs, out / 'state', out / 'reconnect', out / 'stub-classes', out / 'tests', out / 'fakes'):
+    for folder in (hmi, stubs, out / 'state', out / 'reconnect', out / 'hybrid', out / 'stub-classes', out / 'tests', out / 'fakes'):
         folder.mkdir(parents=True)
     with zipfile.ZipFile(a.package) as z:
         for name in z.namelist():
@@ -58,7 +58,8 @@ def settings(a, work):
     joined = os.pathsep.join(map(str, path))
     run(javac, *options, '-cp', os.pathsep.join([joined, str(out / 'fakes')]), '-d', out / 'tests', *HERE.glob('*.java'))
     results = [last(run(java, '-Duser.language=de', '-cp', joined, 'moi3.performance.CarplaySettingsCheck', out / 'state')),
-               last(run(java, '-cp', os.pathsep.join([joined, str(out / 'fakes')]), 'moi3.performance.ReconnectCheck', out / 'reconnect'))]
+               last(run(java, '-cp', os.pathsep.join([joined, str(out / 'fakes')]), 'moi3.performance.ReconnectCheck', out / 'reconnect')),
+               last(run(java, '-cp', joined, 'moi3.performance.HybridCheck', out / 'hybrid'))]
     run(a.zig, 'cc', '-target', 'aarch64-linux-gnu.2.23', '-std=gnu11', '-O2', '-o', out / 'parser', HERE / 'settings_check.c')
     return results + [last(docker(IMAGE, 'sh', '-c', 'cp /j/parser /tmp && chmod 755 /tmp/parser && cd /tmp && ./parser /j/state/cases.bin', mounts=[(out, '/j:ro')]))]
 

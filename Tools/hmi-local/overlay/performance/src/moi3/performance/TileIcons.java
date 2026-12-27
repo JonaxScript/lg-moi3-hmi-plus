@@ -23,7 +23,7 @@ final class TileIcons implements InvocationHandler {
     private TileIcons(ImageSPI delegate)throws IOException {
         this.delegate=delegate;
         for(String name:new String[]{"performance","tyres","electrical","vehicle","temperatures","sport","offroad","time","visualizer",
-                                     "pictureframe","hmimonitor","signalscope"}) {
+                                     "pictureframe","hmimonitor","signalscope","hybrid"}) {
             try(InputStream input=TileIcons.class.getResourceAsStream("icons/"+name+".png")) {
                 if(input==null)throw new IOException("Missing icon: "+name);
                 PngRgba image=PngRgba.read(input);pixels.put("moi3-tile-icon:"+name,image.pixels);sizes.put("moi3-tile-icon:"+name,new int[]{image.width,image.height});
@@ -63,7 +63,7 @@ final class TileIcons implements InvocationHandler {
         else if("Car".equals(label))label="Vehicle";
         else if("Performance".equals(label))label="Sport";
         if(!Arrays.asList("Electrical","Tyres","Sport","Offroad","Vehicle","Temperatures","Time","Visualizer",
-                          "PictureFrame","HmiMonitor","SignalScope").contains(label))return null;
+                          "PictureFrame","HmiMonitor","SignalScope","Hybrid").contains(label))return null;
         try {
             if(installed==null) {
                 ImageSPI original=de.vw.mib.graphics.image.internal.ServiceManager.imageSPI;

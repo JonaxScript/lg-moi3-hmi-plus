@@ -152,6 +152,7 @@ public final class NativePerformanceGate implements AppUIGate {
                     if(painted.pictureFrame!=null)painted.pictureFrame.snapshot(p,prefix);
                     if(painted.hmiMonitor!=null)painted.hmiMonitor.snapshot(p,prefix);
                     if(painted.signalScope!=null)painted.signalScope.snapshot(p,prefix);
+                    if(painted.hybrid!=null)painted.hybrid.snapshot(p,prefix);
                     de.vw.mib.graphics.image.Image image=painted.backgroundWidget.get_image();
                     p.setProperty(prefix+"style.background",image==null?"null":image.isEmpty()?"empty":image.toString());
                     TextArea first=painted.rowLabels!=null?painted.rowLabels[0]:painted.tyreLabels!=null?painted.tyreLabels[0]:null;

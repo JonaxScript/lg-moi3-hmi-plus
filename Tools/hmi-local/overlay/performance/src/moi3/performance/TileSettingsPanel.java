@@ -182,7 +182,7 @@ final class TileSettingsPanel {
         for(Row row:new ArrayList<Row>(state.rows))row.dispose();STATES.remove(state.list);
         // Generated teardown detaches the factory. Replacing it here would create/validate a LUT outside init.
     }
-    static void tick(){NavTileMapBinding.tick();StartStopSettings.tick();for(State state:new ArrayList<State>(STATES.values()))if(state.live){
+    static void tick(){NavTileMapBinding.tick();StartStopSettings.tick();HybridTile.tick();for(State state:new ArrayList<State>(STATES.values()))if(state.live){
         if(state.active&&state.page==ClusterSettingsNavigation.EXPERT)state.syncExpert();
         // Keep the native list in place while polling values. Its row-height notifications handle reflow.
         if(state.page==ClusterSettingsNavigation.TOOLBOX||state.page==ClusterSettingsNavigation.VEHICLE)state.syncValues();
@@ -400,6 +400,7 @@ final class TileSettingsPanel {
             if(VehicleSettings.owns(kind))return page==ClusterSettingsNavigation.VEHICLE&&(!VehicleSettings.information(kind)||VehicleSettings.showInformation(kind));
             if(ToolboxSettings.owns(kind))return page==ClusterSettingsNavigation.TOOLBOX;
             if(ClusterMapSettings.owns(kind))return page==ClusterSettingsNavigation.AA_PAGE;
+            if(TilePageVisibility.owns(kind)&&!TilePageVisibility.offered(kind))return false;
             return page==ClusterSettingsNavigation.TILES;
         }
         void showPage(int next){

@@ -1,6 +1,9 @@
-# CarPlay cluster package for HMI+ 1.21
+# CarPlay cluster and hybrid tile package for HMI+ 1.21
 
-Builds an installable USB package for SEAT/CUPRA units with software **1988 or 1989**: the official HMI+ 1.21 Beta (USB53) plus the CarPlay cluster map from [upstream pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92).
+Builds an installable USB package for SEAT/CUPRA units with software **1988 or 1989**: the official HMI+ 1.21 Beta (USB53) plus
+
+- the CarPlay cluster map from [upstream pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92),
+- a home screen tile for plug-in hybrids, as requested in [upstream issue #76](https://github.com/jilleb/lg-moi3-hmi-plus/issues/76).
 
 > [!WARNING]
 > **Not tested in a vehicle with software 1989.** Upstream reports tests in a vehicle for MU1940 only. This build was tested with the real 1989 software in a virtual machine, but not with a real iPhone and cluster. Don't use build cp1: its CarPlay map never appears. Install and try the package only while parked.
@@ -22,11 +25,27 @@ If **Apple CarPlay** is missing in step 5, the CarPlay files in the car don't ma
 
 **Report a problem:** run **Diagnostics** in HMI+ with the stick inserted. `HMI+/logs` then also contains `hmiplus-carplay-cluster.log` and `carplay.log`. Read them before sharing, because they can contain device names and identifiers.
 
+## Hybrid tile
+
+Long-press a tile on the home screen and choose **Hybrid mode**. The tile is offered on plug-in hybrids only: it follows the same vehicle setting as the factory's own **Hybrid** tile. That one stays available; it has the recuperation settings.
+
+| Page | Content |
+| --- | --- |
+| Drive mode | Battery charge and target, one tap for **E-Mode**, **Hybrid**, **Hold** or a target of 15, 35, 55, 75 or 100 %, and **Remember** |
+| Charging | Battery charge, and maximum or reduced AC charging current |
+
+- **Targets:** the car only knows these five. The tile sends the same requests as the factory screen, one step at a time, and waits for the car's answer after each one. It stops if the car doesn't answer or the target moves the wrong way.
+- **Remember** is off by default. It stores the last choice that the car confirmed. After the next start, the tile sets it once, as soon as the car moves. If you choose something yourself first, it does nothing.
+- **Engine start:** hybrid mode, or a target above the present charge, can start the combustion engine. That's why nothing is restored while the car stands still.
+- **Charging current:** the car stores this setting itself, so the tile has nothing to remember.
+- Hide single pages in **System settings → HMI+ → Tiles**, as for the other tiles.
+
 ## What differs from 1.21 and from the pull request
 
 The pull request targets the unreleased 1.3 sources. This branch starts from the 1.21 sources instead, because the released package can be rebuilt and compared file by file.
 
-- **Settings:** the seven settings classes are ported to 1.21. "Reconnect CarPlay" finds the factory phone manager at run time, because the firmware's JAR isn't available to this build.
+- **Settings:** the seven settings classes are ported to 1.21. "Reconnect CarPlay" finds the factory phone manager at run time.
+- **Hybrid tile:** eight new classes, and small additions to eight existing ones that list the tiles and their pages.
 - **MU1989 loopback:** the worker tries `127.0.0.1` and `::1` for the display service. HMI+ 1.21 uses `::1` on 1988 and 1989.
 - **Libraries:** curl 7.61.0 and json-c 0.12 are linked statically. The pull request uses the firmware's copies, which were compared on 1940 and 1988 only.
 - **Receiver library:** the CarPlay service may not enter the release folder, because the installer creates it with mode 0700 and the SMACK label `hmi::app`. The worker copies the library to `/run` once per boot and loads it from there.
@@ -42,24 +61,26 @@ The pull request targets the unreleased 1.3 sources. This branch starts from the
 | HMI+ 1.21 Beta USB53 ZIP | [Official release](https://github.com/jilleb/lg-moi3-hmi-plus/releases/tag/v1.21beta) |
 | `curl-7.61.0.tar.gz` | [curl.se](https://curl.se/download/curl-7.61.0.tar.gz) |
 | `json-c-0.12.tar.gz` | [json-c releases](https://s3.amazonaws.com/json-c_releases/releases/json-c-0.12.tar.gz) |
+| Folder with the JARs of the head unit: `/vw/hmi/jar`, `/vw/hmi/lib` and `/lge/hmi/jar` | Your own unit or your own update files |
 | Zig 0.13.0, JDK 9 or later, Python 3.11 or later | |
 
-The script checks the SHA-256 of all three downloads. The same inputs give the same ZIP.
+The script checks the SHA-256 of all three downloads and of the main HMI JAR, which is the same in 1988 and 1989. It only compiles against the JARs of the head unit and checks that every class, field and method in use exists there. Nothing from them ends up in the package. The same inputs give the same ZIP.
 
 ```sh
 python Tools/carplay-package/build.py --release-zip HMIPlus-1.21-USB53.zip --sources downloads \
-  --zig zig --javac javac --out HMIPlus-1.21-CarPlay-cp2-USB.zip
+  --supplier head-unit-jars --zig zig --javac javac --out HMIPlus-1.21-CarPlay-cp3-USB.zip
 ```
 
 ## Test
 
 ```sh
-python Tools/carplay-package/tests/run.py HMIPlus-1.21-CarPlay-cp2-USB.zip --jdk "$JAVA_HOME" --zig zig
+python Tools/carplay-package/tests/run.py HMIPlus-1.21-CarPlay-cp3-USB.zip --jdk "$JAVA_HOME" --zig zig
 ```
 
 This needs Docker with ARM64 emulation and takes about a minute. It tests the finished ZIP:
 
 - The packaged settings classes write 16,200 CarPlay layouts, and the worker's own parser must read the same values.
+- The hybrid tile's sequences and its memory run against a simulated car in more than 6,000 cases: late, missing and unexpected answers, a driver who intervenes, and restarts. The tests count every request.
 - The package's installer stages the files under Python 2.7 and 3. Permissions and labels are checked.
 - The user of the CarPlay service must be able to load the receiver although it can't enter the release folder.
 - The packaged ARM64 programs run with glibc 2.23 against a simulated display service, iPhone and cluster: takeover, live layout change, wheel zoom, disconnect, reconnect, switching to the native map, a killed worker and a clean stop. Every takeover must decode without errors.
@@ -71,10 +92,18 @@ The simulation replaces the firmware check and the injection, since the firmware
 Build cp2 also ran in an ARM64 virtual machine that started the original 1989 file systems with their own systemd, SMACK labels and rules. The firmware files and this setup aren't part of the repository. Results:
 
 - Clean install, update from the official 1.21, rollback and the first uninstall step worked.
+- The same steps worked for the update from cp2 to cp3.
 - The boot script started the worker. It loaded the receiver into the running factory CarPlay process and redirected all three calls. SMACK denied nothing that the worker needs.
 - Inside that process, a session made with the factory library announced the second display, accepted the type-111 stream and decrypted it, once with AES and once with ChaCha20-Poly1305. The map took over the simulated cluster, decoded without errors and handed back to the native map afterwards.
 
-**Still open:** a real iPhone with Apple's authentication, the commands sent back to it (keyframe, zoom, layout), the real cluster and the timing in the car.
+The hybrid tile of build cp3 ran in the original 1989 HMI software with a simulated car:
+
+- The tile picker offers it for a plug-in hybrid, and doesn't for a car with only a combustion engine. Its layout was checked in eight of the nine places on the home screen.
+- Drive modes, targets and the charging current send the expected requests. The tile shows the car's answer, and says so if the car doesn't confirm a change.
+- After a restart, "Remember" sent nothing while the car stood still. It then set the stored target once, when the car moved.
+- Without battery control, the tile dims the targets and gives the reason.
+
+**Still open:** a real iPhone with Apple's authentication, the commands sent back to it (keyframe, zoom, layout), the real cluster and the timing in the car. For the hybrid tile: how a real car answers, and how long it takes.
 
 ## Credits
 
@@ -84,5 +113,6 @@ Build cp2 also ran in an ARM64 virtual machine that started the original 1989 fi
 - [blc1996](https://github.com/blc1996/mib3-carplay-cluster): frame pacing and cluster handover
 - lonsdaleite: MU1989 files and hashes for the receiver profile
 - [lipedesign](https://github.com/lipedesign/mib3-moi3-altscreen): the idea of a local display service mock
+- windowslucker1121: work on the hybrid modes in [upstream issue #62](https://github.com/jilleb/lg-moi3-hmi-plus/issues/62), used as a reference for the hybrid tile
 
 License texts are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). The HMI+ license in the repository root allows modified versions in GitHub forks and no sale.

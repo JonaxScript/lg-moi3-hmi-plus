@@ -74,11 +74,12 @@ final class PerformancePage {
     static final int TEMPERATURE_SUMMARY=42;
     static final int AUDIO_VU=43, AUDIO_SPECTRUM=44;
     static final int PICTURE_FRAME=45, HMI_MONITOR=46, SIGNAL_SCOPE=47;
+    static final int HYBRID_DRIVE=48, HYBRID_CHARGING=49;
     private static boolean audioVisible;
     private static boolean pictureVisible, monitorVisible;
 
     private static boolean visualizer(int kind){return kind==AUDIO_VU||kind==AUDIO_SPECTRUM;}
-    private static boolean instrumentPage(int kind){return kind>=PICTURE_FRAME&&kind<=SIGNAL_SCOPE;}
+    private static boolean instrumentPage(int kind){return kind>=PICTURE_FRAME&&kind<=HYBRID_CHARGING;}
     private static final String[] TEMPERATURE_SIGNALS={"gearbox","oil","coolant"};
     private static final List<String> MEASURED_TYRES=Arrays.asList("fl","fr","rl","rr");
     private static final String[] TEMPERATURE_ROW_LABELS={"tile.temperature.gearbox","tile.temperature.oil","tile.temperature.coolant"};
@@ -213,7 +214,8 @@ final class PerformancePage {
     static boolean fastKind(int kind) {
         return kind==1||kind==7||kind==8||kind==9||kind==11||kind==15||kind==20||kind==21||kind==22||kind==25||kind==26||
             kind==VehicleReadings.GEAR||kind==VehicleReadings.REAL_SPEED||kind==VehicleReadings.CAR_TORQUE||
-            kind==VehicleReadings.ENGINE_SPEED||kind==VehicleReadings.SHIFT_LIGHT||kind==ANALOG_CLOCK||visualizer(kind)||kind==SIGNAL_SCOPE;
+            kind==VehicleReadings.ENGINE_SPEED||kind==VehicleReadings.SHIFT_LIGHT||kind==ANALOG_CLOCK||visualizer(kind)||kind==SIGNAL_SCOPE||
+            kind==HYBRID_DRIVE||kind==HYBRID_CHARGING;
     }
 
     /** Event-thread callback at ~10 Hz for visible pages, updating values, text and needles. */
@@ -466,6 +468,9 @@ final class PerformancePage {
         } else if(n==SIGNAL_SCOPE){
             performanceItem.signalScope=SignalScopePage.add(arrayList,n2,n3,displayPosition,textTop,
                 factoryTextStyles.unit,factoryTextStyles.value);
+        } else if(n==HYBRID_DRIVE||n==HYBRID_CHARGING){
+            performanceItem.hybrid=HybridPage.add(arrayList,n==HYBRID_CHARGING,n2,n3,displayPosition,
+                performanceItem.title,factoryTextStyles.unit,factoryTextStyles.value);
         } else if(n==ANALOG_CLOCK){
             int dialTop=DialLayout.topBelowTitle(factoryTextStyles.titleY,factoryTextStyles.titleHeight,factoryTextStyles.title.get_lineSpacing());
             int size=DialLayout.size(n2,n3,dialTop);
@@ -740,6 +745,7 @@ final class PerformancePage {
         PictureFramePage.Face pictureFrame;
         HmiMonitorPage.Face hmiMonitor;
         SignalScopePage signalScope;
+        HybridPage hybrid;
         boolean entranceSelected,entrancePending=true,entranceStarted;
         void prepareEntrance(boolean selected){
             this.selected=selected;
@@ -924,6 +930,7 @@ final class PerformancePage {
         /** Update the visible readings only when the presentation changes. */
         void updateReadings() {
             if(visualizer(kind)){repaint();return;}
+            if(hybrid!=null){HybridTile.advance();hybrid.update();return;}
             if(signalScope!=null){
                 signalScope.tick(LiveTileSource.dialFeed,TileThemeSettings.scopeSignal(true),TileThemeSettings.scopeSignal(false),
                     TileThemeSettings.SCOPE_WINDOWS[TileThemeSettings.scopeWindow()],System.nanoTime()/1000000);
@@ -1088,6 +1095,7 @@ final class PerformancePage {
             if(isLoading()||visualizer(kind))return;
             if(pictureFrame!=null){pictureFrame.update();return;}
             if(hmiMonitor!=null){hmiMonitor.update();return;}
+            if(hybrid!=null){hybrid.update();return;}
             if(signalScope!=null)return;
             if(dial!=null&&dial.getUI() instanceof VectorInstrumentsUI){
                 double[] extrema=VehicleReadings.drivingDial(kind)?VehicleReadings.drivingExtrema(LiveTileSource.dialFeed,kind):
