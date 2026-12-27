@@ -3,7 +3,7 @@
 Builds an installable USB package for SEAT/CUPRA units with software **1988 or 1989**: the official HMI+ 1.21 Beta (USB53) plus the CarPlay cluster map from [upstream pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92).
 
 > [!WARNING]
-> **Not tested in a vehicle with software 1989.** Upstream reports tests in a vehicle for MU1940 only. The MU1989 receiver offsets in the pull request were checked against that version's files, not in a car. Install and try the package only while parked.
+> **Not tested in a vehicle with software 1989.** Upstream reports tests in a vehicle for MU1940 only. This build was tested with the real 1989 software in a virtual machine, but not with a real iPhone and cluster. Don't use build cp1: its CarPlay map never appears. Install and try the package only while parked.
 
 This is an unofficial build. Please don't report problems with it to the HMI+ project.
 
@@ -29,6 +29,7 @@ The pull request targets the unreleased 1.3 sources. This branch starts from the
 - **Settings:** the seven settings classes are ported to 1.21. "Reconnect CarPlay" finds the factory phone manager at run time, because the firmware's JAR isn't available to this build.
 - **MU1989 loopback:** the worker tries `127.0.0.1` and `::1` for the display service. HMI+ 1.21 uses `::1` on 1988 and 1989.
 - **Libraries:** curl 7.61.0 and json-c 0.12 are linked statically. The pull request uses the firmware's copies, which were compared on 1940 and 1988 only.
+- **Receiver library:** the CarPlay service may not enter the release folder, because the installer creates it with mode 0700 and the SMACK label `hmi::app`. The worker copies the library to `/run` once per boot and loads it from there.
 - **Wheel zoom:** a step is no longer lost when the CarPlay service restarts.
 - **Installer:** it sets the execute permission and SMACK label of the worker, and diagnostics save its log.
 
@@ -47,22 +48,33 @@ The script checks the SHA-256 of all three downloads. The same inputs give the s
 
 ```sh
 python Tools/carplay-package/build.py --release-zip HMIPlus-1.21-USB53.zip --sources downloads \
-  --zig zig --javac javac --out HMIPlus-1.21-CarPlay-cp1-USB.zip
+  --zig zig --javac javac --out HMIPlus-1.21-CarPlay-cp2-USB.zip
 ```
 
 ## Test
 
 ```sh
-python Tools/carplay-package/tests/run.py HMIPlus-1.21-CarPlay-cp1-USB.zip --jdk "$JAVA_HOME" --zig zig
+python Tools/carplay-package/tests/run.py HMIPlus-1.21-CarPlay-cp2-USB.zip --jdk "$JAVA_HOME" --zig zig
 ```
 
 This needs Docker with ARM64 emulation and takes about a minute. It tests the finished ZIP:
 
 - The packaged settings classes write 16,200 CarPlay layouts, and the worker's own parser must read the same values.
 - The package's installer stages the files under Python 2.7 and 3. Permissions and labels are checked.
+- The user of the CarPlay service must be able to load the receiver although it can't enter the release folder.
 - The packaged ARM64 programs run with glibc 2.23 against a simulated display service, iPhone and cluster: takeover, live layout change, wheel zoom, disconnect, reconnect, switching to the native map, a killed worker and a clean stop. Every takeover must decode without errors.
 
-**The tests can't show** whether the hooks work in the real 1989 receiver, how a real iPhone and cluster behave, or whether SMACK allows the access. The simulation replaces the firmware check and the injection, since the firmware files aren't public.
+The simulation replaces the firmware check and the injection, since the firmware files aren't public.
+
+### Check with the real 1989 software
+
+Build cp2 also ran in an ARM64 virtual machine that started the original 1989 file systems with their own systemd, SMACK labels and rules. The firmware files and this setup aren't part of the repository. Results:
+
+- Clean install, update from the official 1.21, rollback and the first uninstall step worked.
+- The boot script started the worker. It loaded the receiver into the running factory CarPlay process and redirected all three calls. SMACK denied nothing that the worker needs.
+- Inside that process, a session made with the factory library announced the second display, accepted the type-111 stream and decrypted it, once with AES and once with ChaCha20-Poly1305. The map took over the simulated cluster, decoded without errors and handed back to the native map afterwards.
+
+**Still open:** a real iPhone with Apple's authentication, the commands sent back to it (keyframe, zoom, layout), the real cluster and the timing in the car.
 
 ## Credits
 
