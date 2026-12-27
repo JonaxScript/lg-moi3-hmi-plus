@@ -3,7 +3,7 @@
 Builds an installable USB package for SEAT/CUPRA units with software **1988 or 1989**: the official HMI+ 1.21 Beta (USB53) plus the CarPlay cluster map from [upstream pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92).
 
 > [!WARNING]
-> **This 1.21 package hasn't been installed in a vehicle yet.** Its CarPlay worker is the one from this fork's [1.3 build cp2](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.3-carplay), whose CarPlay map works in a CUPRA Leon with software 1989. The package itself was tested with the real 1989 software in a virtual machine. Don't use the 1.21 builds cp1 to cp3: their CarPlay map never appears on 1989. Install and try the package only while parked.
+> **This 1.21 package hasn't been installed in a vehicle yet.** Its CarPlay worker is the one from this fork's [1.3 with CarPlay](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.3-carplay), whose CarPlay map works in a CUPRA Leon with software 1989. The package itself was tested with the real 1989 software in a virtual machine. Install and try the package only while parked.
 
 This is an unofficial build. Please don't report problems with it to the HMI+ project.
 
@@ -19,7 +19,7 @@ This is an unofficial build. Please don't report problems with it to the HMI+ pr
 
 If **Apple CarPlay** is missing in step 5, the CarPlay files in the car don't match a known version and the worker stayed off. Android Auto and everything else keep working.
 
-**Update from other builds:** cp4 installs over the official 1.21 and over cp2 and cp3. It doesn't contain the hybrid tile of cp3, so its place on Home stays empty. It doesn't install over a 1.3 build, because its sequence number is lower. Use **Roll back** or **Uninstall** there first.
+**Update from other builds:** This fork's three packages, [1.3 with CarPlay](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.3-carplay), [1.21 with CarPlay](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.21-carplay) and [1.21 with hybrid mode](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.21-carplay-hybridmode), install over each other and over the official 1.21. This one doesn't contain the hybrid tile, so its place on Home stays empty after a change from there. From 1.3 you go back to the features of 1.21.
 
 **Go back:** choose **Built-in navigation** as the source. To remove the package, use **Roll back** or **Uninstall** in HMI+. If the HMI doesn't start, the factory HMI returns after three failed starts, as in 1.21. `START_HERE.html` in the package describes the recovery stick.
 
@@ -38,8 +38,8 @@ The pull request targets the unreleased 1.3 sources. This branch starts from the
 - **Settings:** the seven settings classes are ported to 1.21. "Reconnect CarPlay" finds the factory phone manager at run time, because the firmware's JAR isn't available to this build.
 - **MU1989 loopback:** the worker tries `::1` and `127.0.0.1` for the display service. HMI+ 1.21 uses `::1` on 1988 and 1989.
 - **Libraries:** curl 7.61.0 and json-c 0.12 are linked statically. The pull request uses the firmware's copies, which were compared on 1940 and 1988 only.
-- **Takeover without the trace port (new in cp4):** the pull request waits for a text log of the map encoder on port 54321, over HTTP. On 1989 that port belongs to the trace daemon. It is closed unless tracing is switched on and speaks a binary protocol, so the takeover always failed and the native map stayed. The worker now checks the UDP socket of the map encoder instead. It exists exactly while the encoder transmits.
-- **Logs (new in cp4):** the head unit stores no journal and sends the output of services to `/dev/null`. The worker and the receiver write their own logs in `/run`, limited in size.
+- **Takeover without the trace port:** the pull request waits for a text log of the map encoder on port 54321, over HTTP. On 1989 that port belongs to the trace daemon. It is closed unless tracing is switched on and speaks a binary protocol, so the takeover always failed and the native map stayed. The worker now checks the UDP socket of the map encoder instead. It exists exactly while the encoder transmits.
+- **Logs:** the head unit stores no journal and sends the output of services to `/dev/null`. The worker and the receiver write their own logs in `/run`, limited in size.
 - **Receiver library:** the CarPlay service may not enter the release folder, because the installer creates it with mode 0700 and the SMACK label `hmi::app`. The worker copies the library to `/run` once per boot and loads it from there.
 - **Wheel zoom:** a step is no longer lost when the CarPlay service restarts.
 - **Installer:** it sets the execute permission and SMACK label of the worker, and diagnostics save its logs.
@@ -59,13 +59,13 @@ The script checks the SHA-256 of all three downloads. The same inputs give the s
 
 ```sh
 python Tools/carplay-package/build.py --release-zip HMIPlus-1.21-USB53.zip --sources downloads \
-  --zig zig --javac javac --out HMIPlus-1.21-CarPlay-cp4-USB.zip
+  --zig zig --javac javac --out HMIPlus-1.21-CarPlay-USB.zip
 ```
 
 ## Test
 
 ```sh
-python Tools/carplay-package/tests/run.py HMIPlus-1.21-CarPlay-cp4-USB.zip --jdk "$JAVA_HOME" --zig zig
+python Tools/carplay-package/tests/run.py HMIPlus-1.21-CarPlay-USB.zip --jdk "$JAVA_HOME" --zig zig
 ```
 
 This needs Docker with ARM64 emulation and takes about a minute. It tests the finished ZIP:
@@ -79,13 +79,13 @@ The simulation replaces the firmware check and the injection, since the firmware
 
 ### Check with the real 1989 software
 
-Builds cp2 and cp4 also ran in an ARM64 virtual machine that started the original 1989 file systems with their own systemd, SMACK labels and rules. The firmware files and this setup aren't part of the repository. Results:
+The package also ran in an ARM64 virtual machine that started the original 1989 file systems with their own systemd, SMACK labels and rules. The firmware files and this setup aren't part of the repository. Results:
 
-- Clean install, updates from the official 1.21 and from cp3, rollback and the first uninstall step worked.
+- Clean install, updates from the official 1.21 and changes between this fork's packages, rollback and the first uninstall step worked.
 - The boot script started the worker. It loaded the receiver into the running factory CarPlay process and redirected all three calls. SMACK denied nothing that the worker needs.
-- Inside that process, a session made with the factory library announced the second display, accepted the type-111 stream and decrypted it, once with AES and once with ChaCha20-Poly1305. The map took over the simulated cluster, decoded without errors and handed back to the native map afterwards. With cp4 this ran against the factory display service and with port 54321 closed.
+- Inside that process, a session made with the factory library announced the second display, accepted the type-111 stream and decrypted it, once with AES and once with ChaCha20-Poly1305. The map took over the simulated cluster, decoded without errors and handed back to the native map afterwards. This ran against the factory display service and with port 54321 closed.
 
-The CarPlay map with a real iPhone and cluster is confirmed for the 1.3 build cp2, which contains the same worker files. **Still open:** this package in a car, and steering wheel zoom and layout changes with a real iPhone.
+The CarPlay map with a real iPhone and cluster is confirmed for this fork's 1.3 with CarPlay, which contains the same worker files. **Still open:** this package in a car, and steering wheel zoom and layout changes with a real iPhone.
 
 ## Credits
 
