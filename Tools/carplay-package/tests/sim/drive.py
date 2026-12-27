@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Installs the packaged worker in the container like the installer does and walks through a drive.
 
-usage: drive.py <loopback host> [silent]     expects /package.zip, and the clips and qemu_gap.so in /clips"""
+usage: drive.py <loopback host> [silent|factory]     expects /package.zip, and the clips and qemu_gap.so in /clips"""
 import glob
 import hashlib
 import json
@@ -18,13 +18,14 @@ HOST, MODE = sys.argv[1], sys.argv[2:]
 RELEASE = '/vw/hmiplus/releases/test-release'
 CLUSTER, SETTINGS, RUN = RELEASE + '/cluster', '/vw/moi3-hmi-trial', '/run/hmiplus-carplay'
 LOG, checks = '/sim/log', []
+WORKER_LOG = RUN + '.log'
 
 
 def check(ok, what):
     print('%s %s' % ('ok  ' if ok else 'FAIL', what), flush=True)
     checks.append(bool(ok))
     if not ok:
-        for name in sorted(glob.glob(LOG + '/*')):
+        for name in sorted(glob.glob(LOG + '/*')) + glob.glob(WORKER_LOG + '*'):
             print('--- ' + name, open(name, errors='replace').read()[-3500:], sep='\n')
         sys.exit(1)
 
@@ -152,6 +153,10 @@ shutil.copy(CLUSTER + '/carplay-sender', '/sim/multi-screen-server')
 os.chmod('/sim/multi-screen-server', 0o755)
 for name in ('native', 'phone'):
     shutil.copy('/clips/%s.h264' % name, '/sim')
+if 'factory' in MODE:      # the head unit's own display service, from its file system in /firmware
+    for name in ('proc', 'dev'):
+        subprocess.check_call(['mount', '--bind', '/' + name, '/firmware/' + name])
+    start('display-service', ['env', '-u', 'LD_PRELOAD', 'LD_LIBRARY_PATH=/lge/app_ro/lib64:/lge/app_rw/lib64', 'chroot', '/firmware', '/lge/app_ro/graphics/multi-display/rsi-display-management'])
 car = start('mss', ['python3', '/t/multi-screen-server.py', HOST] + MODE)
 start('kombi', ['python3', '/t/kombi.py'])
 user = pwd.getpwnam('sint_sec_carplay_display')
@@ -182,7 +187,7 @@ time.sleep(2)
 check(alive('carplay') and kombi()['seen']['native'] == native, 'only CarPlay transmits while it is active')
 steps = lambda: sum(line.count('+1') for line in text(LOG + '/phone').splitlines() if ' control ' in line)
 check(until(lambda: steps() >= 5, 10), 'every steering wheel step reaches the phone, also after its control connection was lost')
-check(text(LOG + '/supervisor').count('[wheel] rsi=') == 1, 'the steering wheel process keeps running')
+check(text(WORKER_LOG).count('[wheel] rsi=') == 1, 'the steering wheel process keeps running')
 
 write(SETTINGS + '/carplay.ini', 'center=0\npreset=0\ninsets=56,80,368,368\nscene=map,top,u,u,u\n')
 check(until(lambda: "b'v0\\n'" in text(LOG + '/phone'), 5), 'a preset change is sent live')
@@ -209,6 +214,10 @@ check(not os.path.exists(RUN + '/ready') and not os.path.exists('/run/hmiplus/ca
 
 worker = supervisor()
 check(until(lambda: alive('carplay') and not alive('native'), 25), 'restarted worker takes over again')
+check(all(line in text(WORKER_LOG) for line in ('taking over port %d' % native_port[0], 'CarPlay map runs in the cluster', 'no more video from the phone')), 'worker log tells what happened')
+with open(WORKER_LOG, 'a') as f:
+    f.write('x' * 300000)
+check(until(lambda: os.path.getsize(WORKER_LOG) < 100000 and 'supervisor start' in text(WORKER_LOG + '.first'), 5), 'worker log stays small and keeps the beginning')
 worker.terminate()
 check(worker.wait(timeout=30) == 0 and until(lambda: alive('native') and not alive('carplay', 2), 15), 'a clean stop restores the native map')
 check(kombi()['lost'] == 0 and kombi()['sessions'] == 4, 'four takeovers without a gap in the RTP sequence')
@@ -216,6 +225,8 @@ for name in glob.glob('/sim/cluster*.ts'):
     shutil.copy(name, '/out')
 shutil.rmtree('/out/log', ignore_errors=True)
 shutil.copytree(LOG, '/out/log')
+for name in glob.glob(WORKER_LOG + '*'):
+    shutil.copy(name, '/out/log')
 print('SIMULATION_OK %d checks on %s %s' % (len(checks), HOST, ' '.join(MODE)), flush=True)
 os.kill(car.pid, signal.SIGTERM)
 os._exit(0)
