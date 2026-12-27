@@ -26,7 +26,7 @@ from classrefs import info  # noqa: E402
 import module_tools  # noqa: E402
 
 RELEASE_SHA256 = 'a3f914cc1c78204bd4d1d320436537d2d4cbf549f26b35f275c20b9c645116b1'
-OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-usb53cp5-v1-21-carplay-mu1989', 2026122703
+OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-usb53-v1-21-carplay-hybridmode', 2026122704
 OVERLAY = REPO / 'Tools/hmi-local/overlay/performance'
 SOURCES = OVERLAY / 'src/moi3/performance'
 I18N = 'moi3/tile-runtime/i18n/'
