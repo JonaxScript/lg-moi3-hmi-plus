@@ -37,6 +37,8 @@ final class LifecycleSoundSettings {
         if(name.equals(record.getProperty("kind"))&&!error.isEmpty())return TileText.text("sound.file.error."+error);
         return TileText.text("sound.file.state."+record.getProperty(name,"unavailable"));
     }
+    /** Only an installer that can replace the sound files publishes their state. */
+    static boolean offered(){return !status.isEmpty();}
     static boolean enabled(int kind){return pending==null&&!"unavailable".equals(status.getProperty(name(kind),"unavailable"));}
     static synchronized void select(int kind,int index){
         if(!owns(kind)||index<1||index>2||!enabled(kind))return;

@@ -39,8 +39,14 @@ final class MapSourceSettings {
         String override=System.getProperty("moi3.carplay.ready.file","");
         return Paths.get(override.isEmpty()?"/run/hmiplus-carplay/ready":override);
     }
+    /** The worker mirrors its marker with the HMI label, in case the worker's own directory is not readable here. */
+    private static Path readyMirror(){
+        String override=System.getProperty("moi3.carplay.ready.file","");
+        return Paths.get(override.isEmpty()?"/run/hmiplus/carplay-ready":override);
+    }
     static boolean detectSupport(){
-        return !Boolean.getBoolean("moi3.oncar")||Files.isRegularFile(readyMarker(),LinkOption.NOFOLLOW_LINKS);
+        return !Boolean.getBoolean("moi3.oncar")||Files.isRegularFile(readyMarker(),LinkOption.NOFOLLOW_LINKS)
+            ||Files.isRegularFile(readyMirror(),LinkOption.NOFOLLOW_LINKS);
     }
     private static byte[] dormant()throws IOException{
         if(supported||explicitPath())return null;

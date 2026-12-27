@@ -59,6 +59,8 @@ final class AssetTransferSettings {
     static boolean ownsPage(int page){return page==STARTSCREEN.page||page==RESOURCES.page;}
     static String label(int kind){return TileText.text(isSelector(kind)?"resources.selectSkin":"startscreen."+operation(kind));}
     static boolean enabled(int kind){return group(kind).available&&pending==null&&(group(kind)!=RESOURCES||!selectedSkin.isEmpty());}
+    /** Only an installer that can transfer these files publishes a status file. */
+    static boolean offered(int page){for(Group group:GROUPS)if(group.page==page)return group.available;return false;}
     static int skinCount(){return Math.max(1,skins.length);}
     static int skinIndex(){return Math.max(0,Arrays.asList(skins).indexOf(selectedSkin));}
     static String skinLabel(int index){String[] available=skins;return index>=0&&index<available.length?available[index]:TileText.text("startscreen.unavailable");}

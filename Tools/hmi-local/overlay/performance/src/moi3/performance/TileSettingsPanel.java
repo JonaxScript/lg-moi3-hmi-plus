@@ -210,7 +210,9 @@ final class TileSettingsPanel {
         // Keep the native list in place while polling values. Its row-height notifications handle reflow.
         if(state.page==ClusterSettingsNavigation.TOOLBOX||state.page==ClusterSettingsNavigation.VEHICLE||state.page==ClusterSettingsNavigation.SOUNDS||AssetTransferSettings.ownsPage(state.page))state.syncValues();
         state.syncUpdateOverlay();
-        if(state.revision!=TileThemeSettings.revision()||state.clusterRevision!=ClusterMapSettings.revision()||state.languageRevision!=HmiLanguage.revision()
+        // The CarPlay worker can become ready after this view was constructed.
+        if(MapSourceSettings.detectSupport()!=MapSourceSettings.carplayAvailable()){ClusterMapSettings.reload();CarplaySettings.reload();}
+        if(state.revision!=TileThemeSettings.revision()||state.clusterRevision!=ClusterMapSettings.revision()+CarplaySettings.revision()||state.languageRevision!=HmiLanguage.revision()
             ||!state.resetStatus.equals(NativeTileMigration.resetStatus()))state.refresh();
     }}
     private static State stateOf(ViewModel view){if(view==null)return null;WidgetModel donor=NativeSettingsWidgets.find(view,"ProximityOnOff");return donor==null?null:STATES.get(donor.getParent());}
@@ -346,6 +348,8 @@ final class TileSettingsPanel {
         ListItemTransfer originalTransfer;
         boolean live,active;
         long revision=-1,clusterRevision=-1,languageRevision=-1;
+        Row sourceOptions;
+        int sourceCount;
         State(ViewModel view,AbstractTemplateList list,ContainerModel overlays,WidgetModel toggle,WidgetModel choice,DropDownModel popup){
             this.view=view;this.list=list;this.overlays=overlays;this.toggle=toggle;this.choice=choice;this.popup=popup;
             NativeExpertMenu model=null;
@@ -424,7 +428,7 @@ final class TileSettingsPanel {
                kind==LAUNCH&&!PerformanceExtension.enabled("LaunchTimer")||
                kind==POWER_UNIT&&!PerformanceExtension.enabled("Performance"))return false;
             if(MapSourceSettings.owns(kind)||kind==ClusterMapSettings.AA_SETTINGS)return page==ClusterSettingsNavigation.CLUSTER;
-            if(kind==CarplayTrialSettings.KIND)return page==ClusterSettingsNavigation.CLUSTER&&!CarplaySettings.available();
+            if(kind==CarplayTrialSettings.KIND)return page==ClusterSettingsNavigation.CLUSTER&&!CarplaySettings.available()&&CarplayTrialSettings.offered();
             if(CarplaySettings.owns(kind)){
                 if(kind==CarplaySettings.PAGE)return page==ClusterSettingsNavigation.CLUSTER&&CarplaySettings.available();
                 if(CarplaySettings.ownsInset(kind))return page==ClusterSettingsNavigation.CARPLAY_SAFE_AREA_PAGE;
@@ -437,9 +441,10 @@ final class TileSettingsPanel {
             if(kind==LAUNCH_SPEED)return page==subjectPage(LAUNCH);
             if(TilePageVisibility.owns(kind))return page==subjectPage(TilePageVisibility.HEADING);
             if(HmiPlusSettings.owns(kind)){
-                return page==HmiPlusSettings.parent(kind);
+                return page==HmiPlusSettings.parent(kind)&&HmiPlusSettings.offered(kind);
             }
             if(HmiPlusSettings.creditInformation(kind))return page==ClusterSettingsNavigation.CREDITS;
+            if(LifecycleSoundSettings.owns(kind)&&!LifecycleSoundSettings.offered())return false;
             if(VehicleSettings.owns(kind))return page==(VehicleSettings.sound(kind)?ClusterSettingsNavigation.SOUNDS:ClusterSettingsNavigation.VEHICLE)&&(!VehicleSettings.information(kind)||VehicleSettings.showInformation(kind));
             if(AssetTransferSettings.owns(kind))return page==AssetTransferSettings.page(kind);
             if(ToolboxSettings.owns(kind))return page==ClusterSettingsNavigation.TOOLBOX;
@@ -533,6 +538,7 @@ final class TileSettingsPanel {
                 if(drop==null) {
                     drop=(DropDownModel)NativeSettingsWidgets.copy(popup,null,external,"HMIPlus_DropDown_"+kind);dropdowns.put(kind,drop);popups.add(drop);
                     AbstractTemplateList options=(AbstractTemplateList)drop.get_dropDownListRef();Row item=make(kind,true);
+                    if(kind==MapSourceSettings.CLUSTER){sourceOptions=item;sourceCount=item.optionCount();}
                     // First attachment to a NEW list: no previous factory, no premature validation.
                     options.setWidgetCloneFactory(new AuthoredFactory(null));options.setListItemTransfer(authoredTransfer(null));
                     WidgetModel[] children=options.getChildren();List<WidgetModel> next=new ArrayList<WidgetModel>();
@@ -637,6 +643,17 @@ final class TileSettingsPanel {
             }
             // Update on the settings tick, outside the dropdown's release callback.
             if(changedPermission&&live)list.invalidateList();
+            syncSources();
+        }
+        /** The number of cluster sources follows the CarPlay worker; resize the closed dropdown. */
+        void syncSources(){
+            int count=MapSourceSettings.count(MapSourceSettings.CLUSTER);
+            DropDownModel drop=dropdowns.get(MapSourceSettings.CLUSTER);
+            if(sourceOptions==null||sourceCount==count||drop==null||drop.is_visible())return;
+            sourceCount=count;
+            sourceOptions.control=new LocalListItemControl(count);
+            sourceOptions.setListItemControl(sourceOptions.control);
+            ((AbstractTemplateList)drop.get_dropDownListRef()).invalidateList();
         }
         // Text/check state can update during release; list invalidation stays on the next tick.
         void syncValues(){for(Row row:new ArrayList<Row>(rows))row.sync(row.index);for(Row row:masters)if(VehicleSettings.information(row.kind))row.set_availableInVariant(visibleOnPage(row.kind));}
@@ -728,11 +745,9 @@ final class TileSettingsPanel {
             // Rows are also synchronized before native init; gate input without invoking that path.
             button.set_interactive(enabled&&kind!=ClusterMapSettings.STATUS);text.set_enabled(toolbox||enabled);if(value!=null)value.set_enabled(toolbox||enabled);
             if(option){
-                if(kind==MapSourceSettings.CLUSTER){
-                    int count=optionCount();
-                    if(control.getItemCount()!=count){control=new LocalListItemControl(count);setListItemControl(control);}
-                }
-                text.set_text(choiceLabel(kind,index));button.set_activated(selected(kind)==index);
+                // A withdrawn CarPlay source can leave one stale clone until the popup closes.
+                boolean offered=index<optionCount();
+                text.set_text(offered?choiceLabel(kind,index):"");button.set_activated(offered&&selected(kind)==index);
             }
             else {text.set_text(label(kind));if(toggle(kind))button.set_activated(kind==VALUES?TileThemeSettings.showValues():kind==MINMAX?TileThemeSettings.showMinMax():kind==HIDE_TITLES?TileThemeSettings.hideTitles():TilePageVisibility.owns(kind)?TilePageVisibility.checked(kind):CarplaySettings.isBoolean(kind)?CarplaySettings.checked(kind):ClusterMapSettings.checked(kind));else value.set_text(choiceLabel(kind,selected(kind)));}
         }

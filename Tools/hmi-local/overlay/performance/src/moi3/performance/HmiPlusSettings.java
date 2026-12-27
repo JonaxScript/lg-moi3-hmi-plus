@@ -61,6 +61,12 @@ public final class HmiPlusSettings {
         if(kind==STARTSCREEN||kind==RESOURCES||kind==SOUNDS)return ClusterSettingsNavigation.CUSTOMIZATION;
         return kind==NATIVE_NAVIGATION?ClusterSettingsNavigation.CLUSTER:ClusterSettingsNavigation.HOME;
     }
+    /** Hide pages whose work is done by the installer when the installed one does not offer it. */
+    static boolean offered(int kind){
+        if(kind==STARTSCREEN||kind==RESOURCES)return AssetTransferSettings.offered(destination(kind));
+        if(kind==CUSTOMIZATION)return VehicleSettings.soundsAvailable()||offered(STARTSCREEN)||offered(RESOURCES);
+        return true;
+    }
     static boolean customizationChild(int page){return page==ClusterSettingsNavigation.STARTSCREEN||page==ClusterSettingsNavigation.RESOURCES||page==ClusterSettingsNavigation.SOUNDS;}
     static int destination(int kind){
         switch(kind){

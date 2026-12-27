@@ -19,6 +19,8 @@ final class CarplayTrialSettings {
     static String label(){return TileText.text("maps.carplay.label");}
     static long revision(){start();return revision;}
     static boolean active(){return "starting".equals(state)||"ready".equals(state)||"live".equals(state);}
+    /** Only an installer that ships the trial receiver publishes a state. */
+    static boolean offered(){start();return !"unavailable".equals(state);}
     static boolean enabled(){start();return request==null&&(active()||"idle".equals(state)||"error".equals(state));}
     static String option(int index){
         start();
