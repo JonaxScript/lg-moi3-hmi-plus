@@ -5,10 +5,9 @@
 #include <json-c/json.h>
 
 long long mono_ms(void);
-/* Loopback address that accepts connections on this port, IPv4 first. HMI+ 1.21
- * reaches the same services over ::1 on MU1988 and MU1989. */
+/* Loopback address that accepts connections on this port, IPv6 first like the
+ * Android Auto scripts of HMI+, which are known to work on MU1988 and MU1989. */
 const char *rsi_loopback(int port);
-/* Both the request client and the streaming log use direct, proxy-free HTTP. */
 CURL *rsi_open(const char *host, int port, const char *path);
 /* Return an owned JSON root for reads. For mutations pass NULL for result. */
 int rsi_request(const char *host, int port, const char *method, const char *path,

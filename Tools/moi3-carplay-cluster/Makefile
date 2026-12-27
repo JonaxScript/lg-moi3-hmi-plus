@@ -14,7 +14,7 @@ carplay-receiver.so: receiver.c carplay.h
 carplay-sender: sender.c carplay.h
 	$(COMMON) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
-carplay-supervisor: supervisor.c $(WORKER) carplay.h settings.h handover.h rsi.h
+carplay-supervisor: supervisor.c $(WORKER) carplay.h settings.h handover.h rsi.h log.h
 	$(COMMON) -o $@ supervisor.c $(WORKER) $(LDFLAGS) $(RSI_LIBS) $(LDLIBS)
 
 # Stage once, in a writable PRE-packaging copy of system/cluster. The private

@@ -14,6 +14,9 @@
 #define CP_RUN "/run/hmiplus-carplay"
 #endif
 #define CP_DISPLAY CP_RUN "/display"
+/* activate.py creates this file for the CarPlay service, whose stderr is
+ * /dev/null. It lies next to the library copy and lives until reboot. */
+#define CP_RECEIVER_LOG CP_RUN "-receiver/receiver.log"
 /* Fixed areas can be selected live. Classic is already narrower than 440 px. */
 enum {
     CP_FULL, CP_SPLIT, CP_SPORT, CP_CLASSIC,

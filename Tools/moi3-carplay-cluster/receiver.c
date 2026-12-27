@@ -61,6 +61,7 @@ static void *R(const char *name)
 #define O_WRONLY 1
 #define O_CREAT  0100
 #define O_APPEND 02000
+#define O_CLOEXEC 02000000
 
 /* ---- minimal string/format helpers (no libc stdio) ----------------------- */
 
@@ -79,12 +80,17 @@ static void bu64(buf *b, u64 v, int base, int minw){
 static void bhex(buf *b, u64 v){ bs(b,"0x"); bu64(b,v,16,0); }
 
 /* ---- logging ------------------------------------------------------------- */
+static int log_fd(void){
+  static int fd = -2;
+  if (fd == -2) fd = open(CP_RECEIVER_LOG, O_WRONLY | O_APPEND | O_CLOEXEC);
+  return fd < 0 ? 2 : fd;
+}
 static void logline(const char *tag, const char *msg){
   char mem[2048]; buf b = { mem, sizeof(mem)-2, 0 };
   bs(&b,"[CarPlay] "); bs(&b,tag); bs(&b,": "); bs(&b,msg); bch(&b,'\n');
   mem[b.n]=0;                       /* b.n <= cap = sizeof-2 -> always in-bounds */
   static unsigned long logged;
-  if (__atomic_fetch_add(&logged,b.n,__ATOMIC_RELAXED) < 64*1024) write(2, mem, b.n);
+  if (__atomic_fetch_add(&logged,b.n,__ATOMIC_RELAXED) < 256*1024) write(log_fd(), mem, b.n);
 }
 
 static void logkv(const char *tag, const char *key, u64 v, int hex){

@@ -37,7 +37,7 @@ const char *rsi_loopback(int port)
     struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(port),
                               .sin6_addr = IN6ADDR_LOOPBACK_INIT};
     struct { const struct sockaddr *address; socklen_t size; const char *host; } probe[] = {
-        {(struct sockaddr *)&v4, sizeof(v4), "127.0.0.1"}, {(struct sockaddr *)&v6, sizeof(v6), "::1"}
+        {(struct sockaddr *)&v6, sizeof(v6), "::1"}, {(struct sockaddr *)&v4, sizeof(v4), "127.0.0.1"}
     };
     for (size_t i = 0; i < 2; ++i) {
         int fd = socket(probe[i].address->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -49,7 +49,7 @@ const char *rsi_loopback(int port)
         known[slot].host = probe[i].host;
         return probe[i].host;
     }
-    return "127.0.0.1";
+    return "::1";
 }
 
 const char *rsi_string(json_object *v)

@@ -11,8 +11,8 @@
  * a second read confirms the same route still needs replacement.
  *
  * Reattach the native stream or recreate the missing surface. RSI reports
- * configuration, not encoder activity. Require a fresh share_surface_id event
- * from MS-S and a final route check before reporting successful restoration.
+ * configuration, not encoder activity. Require the UDP socket of MS-S and a
+ * final route check before reporting successful restoration.
  */
 
 #ifndef _POSIX_C_SOURCE
@@ -20,6 +20,8 @@
 #endif
 
 #include "handover.h"
+#include "carplay.h"
+#include "log.h"
 #include "rsi.h"
 
 #include <ctype.h>
@@ -37,12 +39,12 @@
 #define NAV_SURFACE_NAME "navi-kombi-renderingsurface"
 #define NAV_DISPLAY_NAME "navi-kombi-display"
 #define NAV_STREAM_NAME  "navi-kombi-streamparameters"
-#define NAV_SURFACE_SLOT "33"
 #define MSS_NAME         "multi-screen-server"
 
 #define DEFAULT_RSI_PORT 49600
 #define DEFAULT_GROUP_DST "ff14::2:4"
 #define DEFAULT_GROUP_PORT 42800
+#define MSS_SOURCE_PORT 42993 /* constant in the MU1989 binary */
 #define DEFAULT_IFACE "eth0.3"
 #define DEFAULT_IFACE_ALT "eth0.5"
 #define DEFAULT_MSS_BIN "/lge/app_ro/graphics/multi-display/multi-screen-server"
@@ -592,8 +594,10 @@ int cluster_port(void)
             free(buf);
         }
     }
-    if (ports.n == 1)
-        rc = ports.v[0];
+    /* Only the known source port can settle an ambiguous answer. */
+    for (size_t i = 0; i < ports.n; i++)
+        if (ports.n == 1 || ports.v[i] == MSS_SOURCE_PORT)
+            rc = ports.v[i];
 
 done:
     port_list_free(&ports);
@@ -795,8 +799,7 @@ static int stream_port(json_object *v)
     return port > 0 && port <= 65535 ? (int)port : 0;
 }
 
-/* service: the port to reach, or 0 for the RSI port itself. */
-static int rsi_host_port(char *host, size_t host_cap, int *port, int service)
+static int rsi_host_port(char *host, size_t host_cap, int *port)
 {
     const char *h = env_nonempty("MOI3_HANDOVER_RSI");
     if (!h)
@@ -815,7 +818,7 @@ static int rsi_host_port(char *host, size_t host_cap, int *port, int service)
     }
     *port = p;
     if (!h)
-        h = rsi_loopback(service ? service : p);
+        h = rsi_loopback(p);
     for (const char *c = h; *c; c++)
         if (!(isalnum((unsigned char)*c) || strchr(".:-[]", *c)))
             return -1;
@@ -833,7 +836,7 @@ static int request(const char *method, const char *path, const char *body,
 {
     char host[256];
     int port;
-    if (rsi_host_port(host, sizeof(host), &port, 0)) return -1;
+    if (rsi_host_port(host, sizeof(host), &port)) return -1;
     return rsi_request(host, port, method, path, body, request_deadline(deadline),
                        RESPONSE_CAP, result);
 }
@@ -971,6 +974,12 @@ static int unchanged(const struct route *r, long long deadline)
 /* public operations                                                         */
 /* ------------------------------------------------------------------------- */
 
+static int handover_failed(const char *why)
+{
+    note("handover: %s", why);
+    return -1;
+}
+
 int cluster_endpoint(struct endpoint *out)
 {
     if (!out)
@@ -1058,147 +1067,61 @@ static int link_native(struct route *r, long long deadline)
     return 0;
 }
 
-/* MS-S reports encoder creation on its HTTP log, not in RSI. Use a short
- * subscription per operation, never a persistent process or on-disk log. */
-struct share_log {
-    CURL *easy;
-    CURLM *multi;
-    size_t matched;
-    int boundary, headers, shared;
-};
+/* RSI reports configuration, not whether MS-S encodes. MS-S opens its UDP
+ * socket when it starts to share a surface and closes it when it stops, so the
+ * socket is the evidence. Its text log is not: on MU1989 port 54321 belongs to
+ * the trace daemon, is closed unless tracing is switched on and speaks a binary
+ * protocol. Ask for a socket that stays, because MS-S may still be working off
+ * the earlier detach when the route is linked again. */
+#ifndef MOI3_SHARE_WAIT_MS
+#define MOI3_SHARE_WAIT_MS 3000
+#endif
+#define SHARE_STABLE_MS 500
 
-static size_t log_header(char *p, size_t size, size_t count, void *ctx)
+static int encoder_running(long long wait_ms, long long deadline)
 {
-    struct share_log *log = ctx;
-    size_t n = size * count;
-    if (n == 2 && !memcmp(p, "\r\n", 2)) log->headers = 1;
-    return n;
-}
-
-static size_t log_data(char *p, size_t size, size_t count, void *ctx)
-{
-    /* Match across chunks, excluding unshare, startShare and slot 330. */
-    static const char key[] = "share_surface_id = " NAV_SURFACE_SLOT;
-    struct share_log *log = ctx;
-    size_t n = size * count;
-    for (size_t i = 0; i < n && !log->shared; ++i) {
-        unsigned char c = p[i];
-        int end = !isalnum(c) && c != '_';
-        if (!key[log->matched] && end) log->shared = 1;
-        if ((log->matched || log->boundary) && key[log->matched] && c == key[log->matched])
-            ++log->matched;
-        else log->matched = 0;
-        log->boundary = end;
+    long long limit = mono_ms() + wait_ms, since = 0;
+    if (limit > deadline) limit = deadline;
+    for (;;) {
+        long long t = mono_ms();
+        if (cluster_port() <= 0) since = 0;
+        else if (!since) since = t;
+        else if (t - since >= SHARE_STABLE_MS) return 1;
+        if (t >= limit) return 0;
+        poll(NULL, 0, 100);
     }
-    return n;
-}
-
-static void log_close(struct share_log *log)
-{
-    if (log->multi && log->easy) curl_multi_remove_handle(log->multi, log->easy);
-    if (log->multi) curl_multi_cleanup(log->multi);
-    if (log->easy) curl_easy_cleanup(log->easy);
-}
-
-/* Drive the subscription only at observation points, never in a background
- * thread. Draining before a mutation also discards partial replayed events. */
-static int log_pump(struct share_log *log, long long deadline, int drain)
-{
-    while (mono_ms() < deadline) {
-        int running, ready;
-        if (curl_multi_perform(log->multi, &running) != CURLM_OK || !running) return -1;
-        if (log->headers) {
-            if (!drain && log->shared) return 1;
-            if (drain) {
-                if (curl_multi_wait(log->multi, NULL, 0, 0, &ready) != CURLM_OK) return -1;
-                if (!ready) {
-                    log->matched = log->shared = 0;
-                    log->boundary = 1;
-                    return 0;
-                }
-                continue;
-            }
-        }
-        long left = deadline - mono_ms();
-        if (left <= 0) break;
-        if (curl_multi_wait(log->multi, NULL, 0, (int)left, &ready) != CURLM_OK) return -1;
-    }
-    return drain ? -1 : 0;
-}
-
-static int log_open(struct share_log *log, long long deadline)
-{
-    char host[256];
-    int port;
-    const char *p = env_nonempty("MOI3_HANDOVER_LOG_PORT");
-    long logport = p ? strtol(p, NULL, 10) : 54321;
-    if ((p && !all_digits(p)) || logport < 1 || logport > 65535 ||
-        rsi_host_port(host, sizeof(host), &port, (int)logport)) return -1;
-    log->easy = rsi_open(host, (int)logport, "/");
-    if (!log->easy) return -1;
-    log->multi = curl_multi_init();
-    long status;
-    if (!log->multi ||
-        curl_easy_setopt(log->easy, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_0) ||
-        curl_easy_setopt(log->easy, CURLOPT_HEADERFUNCTION, log_header) ||
-        curl_easy_setopt(log->easy, CURLOPT_HEADERDATA, log) ||
-        curl_easy_setopt(log->easy, CURLOPT_WRITEFUNCTION, log_data) ||
-        curl_easy_setopt(log->easy, CURLOPT_WRITEDATA, log) ||
-        curl_multi_add_handle(log->multi, log->easy) != CURLM_OK || log_pump(log, deadline, 1) ||
-        curl_easy_getinfo(log->easy, CURLINFO_RESPONSE_CODE, &status) || status != 200) return -1;
-    return 0;
 }
 
 int cluster_park(int port, int (*journal)(int))
 {
     long long deadline = mono_ms() + MOI3_HANDOVER_PARK_DEADLINE_MS;
-    /* Don't borrow the native port if handback can't be observed. */
-    struct share_log log = {0};
-    int rc = log_open(&log, request_deadline(deadline));
-    log_close(&log);
-    if (rc) return -1;
     struct route route;
-    if (route_read(&route, deadline) || journal(port)) return -1;
-    return park_native(&route, deadline);
+    if (route_read(&route, deadline)) return handover_failed("native map route not readable or not as expected");
+    if (journal(port)) return handover_failed("takeover no longer wanted or no fresh video");
+    if (park_native(&route, deadline)) return handover_failed("native map not detached");
+    return 0;
 }
 
-#ifndef MOI3_SHARE_WAIT_MS
-#define MOI3_SHARE_WAIT_MS 3000
-#endif
-
-static int resync(const struct route *r, struct share_log *log, long long deadline)
+/* A timed-out POST may have taken effect. Always send the rising edge, in a
+ * different realtime second (MS-S latches at one-second resolution). */
+static void resync(const struct route *r, long long deadline)
 {
-    if (!unchanged(r, deadline) || deadline - mono_ms() < 2 * MOI3_HANDOVER_RSI_TIMEOUT_MS + 1100)
-        return -1;
-    /* A timed-out POST may have taken effect. Always send the rising edge,
-     * in a different realtime second (MS-S latches at one-second resolution). */
     (void)rsi_simple("POST", r->stream, "{\"resync\":false}", deadline);
     time_t second = time(NULL);
     long long limit = mono_ms() + 1050;
     while (time(NULL) == second && mono_ms() < limit) poll(NULL, 0, 10);
-    int marked = !log_pump(log, request_deadline(deadline - MOI3_HANDOVER_RSI_TIMEOUT_MS), 1);
     (void)rsi_simple("POST", r->stream, "{\"resync\":true}", deadline);
-    return marked && log_pump(log, deadline, 0) == 1 ? 0 : -1;
 }
 
 int cluster_restore(void)
 {
     long long deadline = mono_ms() + MOI3_HANDOVER_RESTORE_DEADLINE_MS;
-    struct share_log log = {0};
-    int opened = !log_open(&log, request_deadline(deadline));
     struct route route;
-    int rc = -1;
-    if (route_read(&route, deadline)) goto done;
-    int observed = opened && !log_pump(&log, request_deadline(deadline), 1);
-    int already_linked = route.linked;
-    /* Repair even if the log went away mid-session, but keep the journal
-     * until we can prove the encoder is actually running. */
-    if (link_native(&route, deadline) || !observed) goto done;
-    long long fast = mono_ms() + MOI3_SHARE_WAIT_MS;
-    int shared = already_linked ? 0 : log_pump(&log, fast < deadline ? fast : deadline, 0);
-    if (shared < 0 || (!shared && resync(&route, &log, deadline))) goto done;
-    if (unchanged(&route, deadline)) rc = 0;
-done:
-    log_close(&log);
-    return rc;
+    if (route_read(&route, deadline)) return handover_failed("native map route not readable or not as expected");
+    if (link_native(&route, deadline)) return handover_failed("native map not attached");
+    if (!encoder_running(MOI3_SHARE_WAIT_MS, deadline)) {
+        resync(&route, deadline);
+        if (!encoder_running(MOI3_SHARE_WAIT_MS, deadline)) return handover_failed("map encoder did not start again");
+    }
+    return unchanged(&route, deadline) ? 0 : handover_failed("native map route changed meanwhile");
 }
