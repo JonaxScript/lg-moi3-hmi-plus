@@ -3,7 +3,7 @@
 # HMI+ v1.3 development
 
 > [!IMPORTANT]
-> **This is an unofficial fork** of [jilleb/lg-moi3-hmi-plus](https://github.com/jilleb/lg-moi3-hmi-plus). This branch turns the public 1.3 development sources, with the CarPlay cluster map from [pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92), into an installable package for software 1988 and 1989. It is not the official 1.3. Build cp2 was installed in a CUPRA Leon with software 1989, and its CarPlay map works there. In build cp1 the map did not appear. Import and export of start screens, skin images and sound files are not available in it. See [CarPlay cluster package](Tools/carplay-package/README.md) for installation, differences and credits.
+> **This is an unofficial fork** of [jilleb/lg-moi3-hmi-plus](https://github.com/jilleb/lg-moi3-hmi-plus). This branch turns the public 1.3 development sources, with the CarPlay cluster map from [pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92), into an installable package for software 1988 and 1989. It is not the official 1.3. Its CarPlay map works in a CUPRA Leon with software 1989. Import and export of start screens, skin images and sound files are not available in it. See [CarPlay cluster package](Tools/carplay-package/README.md) for installation, differences and credits.
 
 HMI+ brings features we believe should have been there from the factory to the MOI3 infotainment system in SEAT and CUPRA cars. We aim to stay as close as possible to the factory look and feel, using native controls, layouts and interactions so the additions feel at home.
 

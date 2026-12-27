@@ -28,8 +28,8 @@ import i18n_tools  # noqa: E402
 import module_tools  # noqa: E402
 
 RELEASE_SHA256 = 'a3f914cc1c78204bd4d1d320436537d2d4cbf549f26b35f275c20b9c645116b1'
-OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-v1-3-carplay-cp2', 2026122702
-STATUS, TITLE = 'HMI+ 1.3 development + CarPlay cp2 (unofficial)', 'HMI+ 1.3 + CarPlay cluster (unofficial fork build)'
+OFFICIAL, NAME, SEQUENCE = '20261214-usb53-v1-21-beta', '20261227-v1-3-carplay', 2026122704
+STATUS, TITLE = 'HMI+ 1.3 development + CarPlay (unofficial)', 'HMI+ 1.3 + CarPlay cluster (unofficial fork build)'
 WORKER = REPO / 'Tools/moi3-carplay-cluster'
 CLUSTER, HMI, MODULES = 'HMI+/system/cluster/', 'HMI+/system/hmi/', 'HMI+/system/hmi/modules/'
 RUNTIME = 'Tools/hmi-local/overlay/performance'

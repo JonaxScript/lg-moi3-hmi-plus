@@ -3,7 +3,7 @@
 Builds an installable USB package for SEAT/CUPRA units with software **1988 or 1989** from the public HMI+ 1.3 development sources, with the CarPlay cluster map from [upstream pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92).
 
 > [!WARNING]
-> **This is not the official 1.3.** Upstream has published the 1.3 sources but no 1.3 package. Build cp1 installed and ran in a CUPRA Leon with software 1989, but its CarPlay map did not appear. Build cp2 fixes that, and its map works in the same car. Other cars and software 1988 haven't been tried yet. Install and try the package only while parked. When the official 1.3 supports your unit, use that one.
+> **This is not the official 1.3.** Upstream has published the 1.3 sources but no 1.3 package. Its CarPlay map works in a CUPRA Leon with software 1989. Other cars and software 1988 haven't been tried yet. Install and try the package only while parked. When the official 1.3 supports your unit, use that one.
 
 This is an unofficial build. Please don't report problems with it to the HMI+ project.
 
@@ -19,7 +19,7 @@ This is an unofficial build. Please don't report problems with it to the HMI+ pr
 
 If **Apple CarPlay** is missing in step 5, the CarPlay files in the car don't match a known version and the worker stayed off. Android Auto and everything else keep working.
 
-**Go back:** choose **Built-in navigation** as the source. To remove the package, use **Roll back** or **Uninstall** in HMI+. A 1.21 package doesn't install over this one, because its sequence number is lower. If the HMI doesn't start, the factory HMI returns after three failed starts, as in 1.21. `START_HERE.html` in the package describes the recovery stick.
+**Go back:** choose **Built-in navigation** as the source. To remove the package, use **Roll back** or **Uninstall** in HMI+. This fork's three packages, [1.3 with CarPlay](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.3-carplay), [1.21 with CarPlay](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.21-carplay) and [1.21 with hybrid mode](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.21-carplay-hybridmode), install over each other and over the official 1.21. The official 1.21 doesn't install over this one, because its sequence number is lower. If the HMI doesn't start, the factory HMI returns after three failed starts, as in 1.21. `START_HERE.html` in the package describes the recovery stick.
 
 **Report a problem:** choose **Export diagnostics to USB** in HMI+ with the stick inserted. Do it before you restart the infotainment, because the CarPlay logs are lost then. `HMI+/logs` then also contains:
 
@@ -52,8 +52,8 @@ Upstream's 1.3 installer isn't public. These settings need it and stay hidden he
 ### Differences from the pull request
 
 - **Receiver library:** the CarPlay service may not enter the release folder, because the installer creates it with mode 0700 and the SMACK label `hmi::app`. The worker copies the library to `/run` once per boot and loads it from there.
-- **Takeover without the trace port (new in cp2):** the pull request waits for a text log of the map encoder on port 54321, over HTTP. On 1989 that port belongs to the trace daemon. It is closed unless tracing is switched on and speaks a binary protocol, so the takeover always failed and the native map stayed. The worker now checks the UDP socket of the map encoder instead. It exists exactly while the encoder transmits.
-- **Logs (new in cp2):** the head unit stores no journal and sends the output of services to `/dev/null`. The worker and the receiver write their own logs in `/run`, limited in size.
+- **Takeover without the trace port:** the pull request waits for a text log of the map encoder on port 54321, over HTTP. On 1989 that port belongs to the trace daemon. It is closed unless tracing is switched on and speaks a binary protocol, so the takeover always failed and the native map stayed. The worker now checks the UDP socket of the map encoder instead. It exists exactly while the encoder transmits.
+- **Logs:** the head unit stores no journal and sends the output of services to `/dev/null`. The worker and the receiver write their own logs in `/run`, limited in size.
 - **MU1989 loopback:** the worker tries `::1` and `127.0.0.1` for the display service. HMI+ uses `::1` on 1988 and 1989.
 - **Libraries:** curl 7.61.0 and json-c 0.12 are linked statically. The pull request uses the firmware's copies, which were compared on 1940 and 1988 only.
 - **Wheel zoom:** a step is no longer lost when the CarPlay service restarts.
@@ -74,13 +74,13 @@ The script checks the SHA-256 of the three downloads and of the main HMI JAR. Th
 
 ```sh
 python Tools/carplay-package/build.py --release-zip HMIPlus-1.21-USB53.zip --sources downloads --supplier hmi-jars \
-  --zig zig --javac javac --out HMIPlus-1.3-CarPlay-cp2-USB.zip
+  --zig zig --javac javac --out HMIPlus-1.3-CarPlay-USB.zip
 ```
 
 ## Test
 
 ```sh
-python Tools/carplay-package/tests/run.py HMIPlus-1.3-CarPlay-cp2-USB.zip --supplier hmi-jars --jdk "$JAVA_HOME" --zig zig
+python Tools/carplay-package/tests/run.py HMIPlus-1.3-CarPlay-USB.zip --supplier hmi-jars --jdk "$JAVA_HOME" --zig zig
 ```
 
 This needs Docker with ARM64 emulation and takes about two minutes. It tests the finished ZIP:
@@ -95,14 +95,14 @@ The simulation replaces the firmware check and the injection, since the firmware
 
 ### Check with the real 1989 software
 
-Builds cp1 and cp2 also ran with the original 1989 file systems. The firmware files and this setup aren't part of the repository. Results:
+The package also ran with the original 1989 file systems. The firmware files and this setup aren't part of the repository. Results:
 
 - **Head unit's own Java (ARM64):** the package's `validate.sh` accepted all 22 modules with full bytecode verification.
-- **Installer, in a virtual machine:** updates from the official 1.21, from this fork's 1.21 build cp3 and from cp1 to cp2 worked, as did rollback, a second installation and the first uninstall step, which restored the factory start scripts. An older package was refused.
-- **CarPlay, in the same virtual machine** with the firmware's own systemd, SMACK labels and rules: the worker loaded the receiver into the running factory CarPlay process and redirected all three calls. A session made with the factory library announced the second display, accepted the type-111 stream and decrypted it, once with AES and once with ChaCha20-Poly1305. The map took over the simulated cluster and handed back to the native map afterwards. With cp2 this ran against the factory display service and with port 54321 closed.
-- **User interface (cp1, unchanged in cp2):** the real HMI ran with simulated vehicle services. The HMI+ pages, the choice of the map source, the CarPlay settings, the ring theme and the Boost, Launch timer and Signal Scope tiles worked in German. The CarPlay map then appeared in the simulated cluster. Without a car, the tiles show no values.
+- **Installer, in a virtual machine:** updates from the official 1.21 and changes between this fork's packages worked, as did rollback, a second installation and the first uninstall step, which restored the factory start scripts. An older package was refused.
+- **CarPlay, in the same virtual machine** with the firmware's own systemd, SMACK labels and rules: the worker loaded the receiver into the running factory CarPlay process and redirected all three calls. A session made with the factory library announced the second display, accepted the type-111 stream and decrypted it, once with AES and once with ChaCha20-Poly1305. The map took over the simulated cluster and handed back to the native map afterwards. This ran against the factory display service and with port 54321 closed.
+- **User interface:** the real HMI ran with simulated vehicle services. The HMI+ pages, the choice of the map source, the CarPlay settings, the ring theme and the Boost, Launch timer and Signal Scope tiles worked in German. The CarPlay map then appeared in the simulated cluster. Without a car, the tiles show no values.
 
-The CarPlay map of cp2 is confirmed in a CUPRA Leon with software 1989, a real iPhone and the real cluster. **Still open:** steering wheel zoom and layout changes with a real iPhone, and the vehicle data of the new tiles.
+The CarPlay map is confirmed in a CUPRA Leon with software 1989, a real iPhone and the real cluster. **Still open:** steering wheel zoom and layout changes with a real iPhone, and the vehicle data of the new tiles.
 
 ## Credits
 
