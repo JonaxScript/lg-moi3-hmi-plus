@@ -10,6 +10,7 @@ from __future__ import print_function
 import ctypes
 import hashlib
 import os
+import pwd
 import signal
 import struct
 import subprocess
@@ -19,6 +20,7 @@ import time
 APP = '/lge/app_rw'
 PACKAGED = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'carplay-receiver.so')
 LIBRARIES = '/run/hmiplus-carplay-receiver'
+LOG = LIBRARIES + '/receiver.log'
 OVERRIDE = '/run/systemd/system/carplay.service.d/80-hmiplus-carplay.conf'
 STOCK = (
     ('smartlink/carplay/carplay.sh',
@@ -109,9 +111,22 @@ def protect_service():
         raise RuntimeError('carplay.service reboot policy still active')
 
 
-def label(path):
+def label(path, name='common::lib'):
     if os.path.exists('/smack/load2'):
-        subprocess.check_call(['chsmack', '-a', 'common::lib', path])
+        subprocess.check_call(['chsmack', '-a', name, path])
+
+
+def prepare_log():
+    # The receiver may only append. A missing log must not stop CarPlay.
+    try:
+        account = pwd.getpwnam('sint_sec_carplay_display')
+        with open(LOG, 'a'):
+            pass
+        os.chown(LOG, account.pw_uid, account.pw_gid)
+        os.chmod(LOG, 0o600)
+        label(LOG, 'carplay::app')
+    except (IOError, OSError, KeyError, subprocess.CalledProcessError) as error:
+        print('CarPlay: no receiver log: %s' % error, file=sys.stderr)
 
 
 def publish_receiver():
@@ -132,6 +147,7 @@ def publish_receiver():
         os.mkdir(LIBRARIES)
     os.chmod(LIBRARIES, 0o755)
     label(LIBRARIES)
+    prepare_log()
     with open(path + '.tmp', 'wb') as f:
         f.write(data)
     os.chmod(path + '.tmp', 0o644)
@@ -307,5 +323,5 @@ if __name__ == '__main__':
             print(activate())
         else:
             sys.exit(2)
-    except (IOError, OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+    except (IOError, OSError, RuntimeError, TypeError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit('CarPlay: %s' % error)

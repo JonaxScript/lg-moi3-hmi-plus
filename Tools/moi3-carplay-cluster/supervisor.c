@@ -13,8 +13,10 @@
 #define _GNU_SOURCE
 #include "settings.h"
 #include "handover.h"
+#include "log.h"
 #include <pwd.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -34,6 +36,7 @@
 #define SENDER "./carplay-sender"
 #define GUARD "/tmp/moi3-aa-cluster/guard.status"
 #define TAKEOVER_MS 9000
+#define LOG_MAX (256 * 1024)
 
 int wheel_main(void);
 static volatile sig_atomic_t stopping;
@@ -50,6 +53,46 @@ static long now(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+void note(const char *format, ...)
+{
+    static char last[256];
+    static unsigned repeated;
+    char text[256];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof(text), format, args);
+    va_end(args);
+    if (!strcmp(text, last)) { ++repeated; return; }
+    if (repeated) fprintf(stderr, "[%ld.%ld] (last line repeated %u times)\n", now() / 1000, now() / 100 % 10, repeated);
+    repeated = 0;
+    strcpy(last, text);
+    fprintf(stderr, "[%ld.%ld] %s\n", now() / 1000, now() / 100 % 10, text);
+}
+
+static void log_open(void)
+{
+    int fd = open(CP_LOG, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    (void)!dup2(fd, STDERR_FILENO);
+    close(fd);
+}
+
+/* /run is memory. Keep the first part of this boot and the most recent one.
+ * All writers append, so truncating the shared file is safe. */
+static void log_trim(void)
+{
+    struct stat st;
+    if (fstat(STDERR_FILENO, &st) || !S_ISREG(st.st_mode) || st.st_size < LOG_MAX) return;
+    if (access(CP_LOG_FIRST, F_OK)) {
+        static char data[LOG_MAX];
+        int fd = open(CP_LOG, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        ssize_t n = fd < 0 ? -1 : read(fd, data, sizeof(data));
+        if (fd >= 0) close(fd);
+        if (n > 0) (void)publish(CP_LOG_FIRST, data, n);
+    }
+    (void)!ftruncate(STDERR_FILENO, 0);
 }
 
 static pid_t spawn(char *const argv[], int output)
@@ -118,9 +161,9 @@ static void withdraw(void) { unlink(HMI_READY); unlink(READY); }
 static int announce(void)
 {
     if (publish(READY, "1\n", 2)) return -1;
-    if (smack("hmi::app", READY)) fprintf(stderr, "[CARPLAY] ready marker label failed\n");
+    if (smack("hmi::app", READY)) note("ready marker label failed");
     if (publish(HMI_READY, "1\n", 2) || smack("hmi::app", HMI_READY))
-        fprintf(stderr, "[CARPLAY] HMI marker failed\n");
+        note("HMI marker failed");
     return 0;
 }
 
@@ -163,19 +206,27 @@ static int monitor(void)
     struct passwd *account = getpwnam("sint_sec_carplay_display");
     if (!account || lstat(MIB3_HELP_SOCK_DEFAULT, &st) || !S_ISSOCK(st.st_mode) ||
         chmod(MIB3_HELP_SOCK_DEFAULT, 0600) || lchown(MIB3_HELP_SOCK_DEFAULT, account->pw_uid, -1)) return -1;
-    return smack("carplay::app", MIB3_HELP_SOCK_DEFAULT) ? -1 : 0;
+    if (smack("carplay::app", MIB3_HELP_SOCK_DEFAULT)) return -1;
+    note("sender %d waits for video, cluster %s port %s", (int)sender, destination.dst, port_text);
+    return 0;
 }
 
 static int enable(void)
 {
     char reply[64];
     if (!receiver || kill(receiver, 0)) {
-        if (run((char *[]){"python", "-B", "./activate.py", NULL}, reply, sizeof(reply), 15000)) return -1;
         int pid;
-        if (sscanf(reply, "%d", &pid) != 1 || pid <= 1) return -1;
+        if (run((char *[]){"python", "-B", "./activate.py", NULL}, reply, sizeof(reply), 15000) ||
+            sscanf(reply, "%d", &pid) != 1 || pid <= 1) {
+            note("receiver not active");
+            return -1;
+        }
         receiver = pid;
+        note("receiver active in CarPlay process %d", pid);
     }
-    return monitor();
+    if (!monitor()) return 0;
+    note("sender or its socket not available");
+    return -1;
 }
 
 static int change_area(int area)
@@ -247,6 +298,7 @@ static int bind_port(int port, const char *cmd, int len, long started)
                 source_port = port;
                 input_progress = t;
                 progress = started;
+                note("sender uses port %d after %ld ms", port, t - started);
                 return 0;
             }
             if (s.bound || t - requested >= 800) {
@@ -263,6 +315,7 @@ static int bind_port(int port, const char *cmd, int len, long started)
         usleep(50000);
     }
     if (requested) (void)publish(CONTROL, "unbind", 6);
+    note("port %d not taken over, %s", port, cluster_port_free(port) ? "sender did not confirm" : "still in use");
     return -1;
 }
 
@@ -270,7 +323,11 @@ static int takeover(void)
 {
     long started = now();
     int port = cluster_port();
-    if (port <= 0 || aa_busy()) return 0;
+    if (port <= 0 || aa_busy()) {
+        note(port <= 0 ? "video arrives, but the native map has no single source port" : "Android Auto uses the cluster");
+        return 0;
+    }
+    note("video arrives, taking over port %d", port);
     char reply[96], cmd[128];
     int len = snprintf(cmd, sizeof(cmd), "bind %d", port);
     unsigned seq;
@@ -296,12 +353,15 @@ static int watch_stream(const struct stream *s, long t)
     }
     if (s && s->ready && s->bound == source_port && s->out > last_out) {
         last_out = s->out;
+        if (!active) note("CarPlay map runs in the cluster");
         active = 1;
         progress = t;
     }
-    if (t - input_progress >= 4500) return -1;
-    if (!active) return t - progress >= TAKEOVER_MS ? -1 : 0;
-    return advancing && t - progress >= 3000 ? -1 : 0;
+    const char *why = t - input_progress >= 4500 ? "no more video from the phone" :
+                      !active && t - progress >= TAKEOVER_MS ? "no keyframe sent in time" :
+                      active && advancing && t - progress >= 3000 ? "sender stalled" : NULL;
+    if (why) note("%s", why);
+    return why ? -1 : 0;
 }
 
 static int supervise(void)
@@ -309,12 +369,19 @@ static int supervise(void)
     static struct cp_display advertised;
     static int pending_area = -1;
     struct cp_display next;
-    if (display_settings(&next)) return -1;
-    if (sender > 0 && waitpid(sender, NULL, WNOHANG) == sender) {
-        sender = 0;
+    if (display_settings(&next)) {
+        note("display settings not readable");
         return -1;
     }
-    if (sender > 0 && kill(receiver, 0)) return -1;
+    if (sender > 0 && waitpid(sender, NULL, WNOHANG) == sender) {
+        sender = 0;
+        note("sender ended");
+        return -1;
+    }
+    if (sender > 0 && kill(receiver, 0)) {
+        note("CarPlay process ended");
+        return -1;
+    }
     if (!sender) {
         if (enable()) return -1;
         pending_area = -1;
@@ -354,10 +421,14 @@ int main(int argc, char **argv)
 {
     signal(SIGTERM, stop);
     signal(SIGINT, stop);
+    log_open();
+    note("supervisor start%s", argc == 2 ? " for clean-up" : "");
     withdraw();
     if (argc == 2 && !strcmp(argv[1], "--restore")) return release() != 0;
     if (argc != 1 || release() || announce()) return 1;
+    enum provider chosen = NATIVE;
     while (!stopping) {
+        log_trim();
         if (!sender && restore()) { sleep(2); continue; }
         struct selection wanted;
         struct stat st;
@@ -366,6 +437,7 @@ int main(int argc, char **argv)
             usleep(500000);
             continue;
         }
+        if (wanted.cluster != chosen) note("cluster map source: %s", names[chosen = wanted.cluster]);
         if (wanted.cluster != CARPLAY) {
             if (sender) {
                 /* Handback may take seconds. Re-read the selection before
