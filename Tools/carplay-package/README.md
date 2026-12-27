@@ -3,7 +3,7 @@
 Builds an installable USB package for SEAT/CUPRA units with software **1988 or 1989** from the public HMI+ 1.3 development sources, with the CarPlay cluster map from [upstream pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92).
 
 > [!WARNING]
-> **The CarPlay map isn't confirmed in a vehicle yet, and this is not the official 1.3.** Upstream has published the 1.3 sources but no 1.3 package. Build cp1 installed and ran in a CUPRA Leon with software 1989, but its CarPlay map did not appear. Build cp2 fixes the cause found for that. It was tested with the real 1989 software in a virtual machine, not yet in the car. Install and try the package only while parked. When the official 1.3 supports your unit, use that one.
+> **This is not the official 1.3.** Upstream has published the 1.3 sources but no 1.3 package. Build cp1 installed and ran in a CUPRA Leon with software 1989, but its CarPlay map did not appear. Build cp2 fixes that, and its map works in the same car. Other cars and software 1988 haven't been tried yet. Install and try the package only while parked. When the official 1.3 supports your unit, use that one.
 
 This is an unofficial build. Please don't report problems with it to the HMI+ project.
 
@@ -102,7 +102,7 @@ Builds cp1 and cp2 also ran with the original 1989 file systems. The firmware fi
 - **CarPlay, in the same virtual machine** with the firmware's own systemd, SMACK labels and rules: the worker loaded the receiver into the running factory CarPlay process and redirected all three calls. A session made with the factory library announced the second display, accepted the type-111 stream and decrypted it, once with AES and once with ChaCha20-Poly1305. The map took over the simulated cluster and handed back to the native map afterwards. With cp2 this ran against the factory display service and with port 54321 closed.
 - **User interface (cp1, unchanged in cp2):** the real HMI ran with simulated vehicle services. The HMI+ pages, the choice of the map source, the CarPlay settings, the ring theme and the Boost, Launch timer and Signal Scope tiles worked in German. The CarPlay map then appeared in the simulated cluster. Without a car, the tiles show no values.
 
-**Still open:** a real iPhone with Apple's authentication, the commands sent back to it (keyframe, zoom, layout), the real cluster, the vehicle data of the new tiles and the timing in the car.
+The CarPlay map of cp2 is confirmed in a CUPRA Leon with software 1989, a real iPhone and the real cluster. **Still open:** steering wheel zoom and layout changes with a real iPhone, and the vehicle data of the new tiles.
 
 ## Credits
 
