@@ -132,6 +132,19 @@ symbols = original.split("if __name__ == '__main__':")[0] + '\nprint(sorted(k fo
 write('/sim/symbols.py', symbols)
 check(script('python', '-B', '/sim/symbols.py').count('AirPlay') == 3, 'activate.py finds the three receiver entry points')
 
+# The installer creates the release folder with mode 0700, and carplay.service has its own user.
+os.chmod(RELEASE, 0o700)
+load = ['su', '-s', '/bin/sh', 'sint_sec_carplay_display', '-c']
+check('Permission denied' in script(*load + ['python -c "import ctypes;ctypes.CDLL(\'%s/carplay-receiver.so\')"' % CLUSTER]), 'CarPlay user cannot open the release folder')
+write(CLUSTER + '/publish.py', original.split("if __name__ == '__main__':")[0] + '\nprint(publish_receiver())\n')
+copies = [script('python', '-B', CLUSTER + '/publish.py').strip() for _ in range(2)]
+inode = os.stat(copies[0]).st_ino
+copies.append(script('python', '-B', CLUSTER + '/publish.py').strip())
+os.unlink(CLUSTER + '/publish.py')
+check(len(set(copies)) == 1 and os.stat(copies[0]).st_ino == inode and not copies[0].startswith(RUN + '/'), 'receiver copy keeps its inode until reboot')
+check('ok' in script(*load + ['python -c "import ctypes;ctypes.CDLL(\'%s\',mode=2);print(\'ok\')"' % copies[0]]), 'CarPlay user can load the receiver copy')
+check(all('-a common::lib ' + p in text(LOG + '/chsmack') for p in (os.path.dirname(copies[0]), copies[0])), 'receiver copy gets a label that the CarPlay service may read')
+
 # --- start the car
 if os.path.exists('/clips/qemu_gap.so'):
     os.environ['LD_PRELOAD'] = '/clips/qemu_gap.so'

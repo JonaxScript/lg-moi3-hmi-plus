@@ -17,7 +17,8 @@ import sys
 import time
 
 APP = '/lge/app_rw'
-RECEIVER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'carplay-receiver.so')
+PACKAGED = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'carplay-receiver.so')
+LIBRARIES = '/run/hmiplus-carplay-receiver'
 OVERRIDE = '/run/systemd/system/carplay.service.d/80-hmiplus-carplay.conf'
 STOCK = (
     ('smartlink/carplay/carplay.sh',
@@ -108,6 +109,37 @@ def protect_service():
         raise RuntimeError('carplay.service reboot policy still active')
 
 
+def label(path):
+    if os.path.exists('/smack/load2'):
+        subprocess.check_call(['chsmack', '-a', 'common::lib', path])
+
+
+def publish_receiver():
+    # carplay.service runs as its own user with the SMACK label carplay::app.
+    # It can neither enter the release directory (mode 0700) nor any hmi::app
+    # directory below /vw/hmiplus, so dlopen fails there. Load a copy from /run.
+    # The name follows the content: the file, and with it the inode that base()
+    # compares, stays the same until reboot. This is not the RuntimeDirectory of
+    # the supervisor, which systemd removes whenever that service stops.
+    with open(PACKAGED, 'rb') as f:
+        data = f.read()
+    path = os.path.join(LIBRARIES, hashlib.sha256(data).hexdigest()[:16] + '.so')
+    if os.path.isfile(path):
+        with open(path, 'rb') as f:
+            if f.read() == data:
+                return path
+    if not os.path.isdir(LIBRARIES):
+        os.mkdir(LIBRARIES)
+    os.chmod(LIBRARIES, 0o755)
+    label(LIBRARIES)
+    with open(path + '.tmp', 'wb') as f:
+        f.write(data)
+    os.chmod(path + '.tmp', 0o644)
+    label(path + '.tmp')
+    os.rename(path + '.tmp', path)
+    return path
+
+
 def base(pid, path):
     st = os.stat(path)
     with open('/proc/%d/maps' % pid) as f:
@@ -170,7 +202,7 @@ def write_at(mem, offset, data):
         raise IOError('process write verification failed')
 
 
-def load_receiver(pid, mem):
+def load_receiver(pid, mem, receiver):
     # Only the service main thread is stopped: other threads can release the
     # loader lock. Use the unit's libdl, not the loader's own ASLR addresses.
     dl = '/lib64/libdl.so.2'
@@ -180,7 +212,7 @@ def load_receiver(pid, mem):
     regs = list(struct.unpack('<34Q', saved))
     with open('/proc/%d/maps' % pid) as maps:
         low = next(int(line.split('-')[0], 16) for line in maps if line.rstrip().endswith('[stack]'))
-    path = RECEIVER.encode('ascii') + b'\0'
+    path = receiver.encode('ascii') + b'\0'
     scratch = low + 512
     if scratch + len(path) > regs[31] - 32768:
         raise RuntimeError('insufficient main stack')
@@ -233,14 +265,15 @@ def activate():
         raise ValueError('factory CarPlay process unavailable')
     bindings = display_bindings(firmware(APP))
     libs = {i: base(pid, os.path.join(APP, STOCK[i][0])) for i in (2, 3)}
-    symbols = elf_dynsym(RECEIVER)
+    receiver = publish_receiver()
+    symbols = elf_dynsym(receiver)
     if not all(libs.values()) or not all(symbols.get(item[0]) for item in bindings):
         raise ValueError('missing display interfaces')
     # Never gate on a partially installed receiver. Leave all slots original
     # if another in-memory implementation or an unresolved PLT is present.
     word = lambda x: struct.pack('<Q', x)
     with open('/proc/%d/mem' % pid, 'r+b', 0) as mem:
-        resident = base(pid, RECEIVER)
+        resident = base(pid, receiver)
         if not resident:
             for _, index, off, real in bindings:
                 if read_at(mem, libs[index] + off, 8) != word(libs[2] + real):
@@ -250,10 +283,10 @@ def activate():
             try:
                 if stopped(pid) != signal.SIGSTOP:
                     raise RuntimeError('unexpected stop')
-                load_receiver(pid, mem)
+                load_receiver(pid, mem, receiver)
             finally:
                 trace(pid, DETACH)
-        start = base(pid, RECEIVER)
+        start = base(pid, receiver)
         if not start:
             raise RuntimeError('receiver not mapped')
         if resident:
