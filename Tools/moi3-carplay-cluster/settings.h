@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #ifndef CP_SETTINGS
@@ -35,13 +36,18 @@ static int read_text(const char *path, char *text, size_t size)
     return 0;
 }
 
-/* The HMI and AA guard may read concurrently. Never truncate the live file. */
+/* The HMI and AA guard may read concurrently. Never truncate the live file.
+ * Keep the SMACK label of the file being replaced: the installer labels the
+ * settings folder contents for the HMI, and rollback must still read them. */
 static int publish(const char *path, const void *data, size_t size)
 {
     char tmp[256];
     if (snprintf(tmp, sizeof(tmp), "%s.XXXXXX", path) >= (int)sizeof(tmp)) return -1;
     int fd = mkstemp(tmp);
     if (fd < 0) return -1;
+    char label[256];
+    ssize_t n = lgetxattr(path, "security.SMACK64", label, sizeof(label));
+    if (n > 0) (void)!fsetxattr(fd, "security.SMACK64", label, n, 0);
     int ok = write(fd, data, size) == (ssize_t)size && !fchmod(fd, 0644);
     if (close(fd) || !ok || rename(tmp, path)) {
         unlink(tmp);

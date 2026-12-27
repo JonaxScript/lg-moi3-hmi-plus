@@ -8,17 +8,48 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "rsi.h"
+#include <arpa/inet.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
+#include <unistd.h>
 
 long long mono_ms(void)
 {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts)) return 0;
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* A refused connection has no side effect, so probing before the first request
+ * is safe. Remember only a positive answer: the service may still be starting. */
+const char *rsi_loopback(int port)
+{
+    static struct { int port; const char *host; } known[4];
+    size_t slot = 0;
+    while (slot < 3 && known[slot].port && known[slot].port != port) ++slot;
+    if (known[slot].port == port) return known[slot].host;
+    struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons(port),
+                             .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(port),
+                              .sin6_addr = IN6ADDR_LOOPBACK_INIT};
+    struct { const struct sockaddr *address; socklen_t size; const char *host; } probe[] = {
+        {(struct sockaddr *)&v4, sizeof(v4), "127.0.0.1"}, {(struct sockaddr *)&v6, sizeof(v6), "::1"}
+    };
+    for (size_t i = 0; i < 2; ++i) {
+        int fd = socket(probe[i].address->sa_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        if (fd < 0) continue;
+        int ok = !connect(fd, probe[i].address, probe[i].size);
+        close(fd);
+        if (!ok) continue;
+        known[slot].port = port;
+        known[slot].host = probe[i].host;
+        return probe[i].host;
+    }
+    return "127.0.0.1";
 }
 
 const char *rsi_string(json_object *v)
