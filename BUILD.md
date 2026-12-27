@@ -78,6 +78,8 @@ PY
 
 ## Optional CarPlay cluster worker
 
+This fork builds the worker and an installable package with one script, see [CarPlay cluster package](Tools/carplay-package/README.md). It links its own copies of both libraries. The following describes the manual build.
+
 Build `Tools/moi3-carplay-cluster` with an AArch64 Linux toolchain targeting glibc 2.23 or older. Use curl 7.61.0 and json-c 0.12 development headers and point the linker at the firmware's `/usr/lib64` and `/lib64` in the SDK. Only `carplay-supervisor` links `libcurl.so.4` and `libjson-c.so.2`. Both are already installed on MU1940 and MU1988; do not package copies. For a development system with unversioned linker names, override `RSI_LIBS='-lcurl -ljson-c'`.
 
 The installed activation script uses the unit's `python`. Before the release builder generates manifests, run `make stage CLUSTER=/absolute/path/to/staged/system/cluster` once against a writable copy of the complete Android Auto payload. Keep the executables labeled `common::bin` and the receiver `common::lib`. Regenerate `cluster/SHA256SUMS` and the release manifest. Do not stage directly onto an installed release.
