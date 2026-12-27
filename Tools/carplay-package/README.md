@@ -3,7 +3,7 @@
 Builds an installable USB package for SEAT/CUPRA units with software **1988 or 1989**: the official HMI+ 1.21 Beta (USB53) plus the CarPlay cluster map from [upstream pull request #92](https://github.com/jilleb/lg-moi3-hmi-plus/pull/92).
 
 > [!WARNING]
-> **This 1.21 package hasn't been installed in a vehicle yet.** Its CarPlay worker is the one from this fork's [1.3 build cp2](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.3-carplay-cp2), whose CarPlay map works in a CUPRA Leon with software 1989. The package itself was tested with the real 1989 software in a virtual machine. Don't use the 1.21 builds cp1 to cp3: their CarPlay map never appears on 1989. Install and try the package only while parked.
+> **This 1.21 package hasn't been installed in a vehicle yet.** Its CarPlay worker is the one from this fork's [1.3 build cp2](https://github.com/JonaxScript/lg-moi3-hmi-plus/releases/tag/v1.3-carplay), whose CarPlay map works in a CUPRA Leon with software 1989. The package itself was tested with the real 1989 software in a virtual machine. Don't use the 1.21 builds cp1 to cp3: their CarPlay map never appears on 1989. Install and try the package only while parked.
 
 This is an unofficial build. Please don't report problems with it to the HMI+ project.
 
