@@ -347,7 +347,7 @@ def patch_engine_text(text):
                 "        rsi = ['curl', '-g', '-sS', '-m', '3', 'http://[::1]:49600/displaymanagement/']\n"
                 "        for name, command in (\n"
                 "                ('carplay-services.txt', ['systemctl', 'show', 'hmiplus-carplay-cluster.service', 'carplay.service', '-p',\n"
-                "                                          'Id,ActiveState,SubState,MainPID,NRestarts,ExecMainCode,ExecMainStatus,FailureAction']),\n"
+                "                                          'Id,ActiveState,SubState,MainPID,ExecMainCode,ExecMainStatus,FailureAction']),\n"
                 "                ('display-displays.json', rsi[:-1]+[rsi[-1]+'displays']),\n"
                 "                ('display-streams.json', rsi[:-1]+[rsi[-1]+'streamParameters']),\n"
                 "                ('display-surfaces.json', rsi[:-1]+[rsi[-1]+'renderingSurfaces']),\n"
@@ -355,8 +355,11 @@ def patch_engine_text(text):
                 "                ('carplay-smack.txt', ['sh', '-c', \"dmesg | grep -a 'lsm=SMACK' | grep -aE 'carplay|hmiplus' | tail -n 200\"])):\n"
                 "            try:\n"
                 "                atomic(os.path.join(output, name), (self.runner(command, timeout=8) or '')[-512*1024:])\n"
-                "            except (Stop, IOError, OSError, ValueError):\n"
-                "                pass\n"
+                "            except (Stop, IOError, OSError, ValueError) as error:\n"
+                "                try:\n"
+                "                    atomic(os.path.join(output, name), 'Not available: %r\\n' % (error.args,))\n"
+                "                except (Stop, IOError, OSError, ValueError):\n"
+                "                    pass\n"
                 "        return self.emit('complete', 'HMI+ diagnostics saved to USB', message_id='diagnostics')\n", 'engine state')
 
 

@@ -69,5 +69,8 @@ assert {'carplay.ini', 'hmiplus-carplay.log', 'hmiplus-carplay.log.first', 'rece
 assert io.open(os.path.join(folder, 'display-surfaces.json'), encoding='utf-8').read() == answers[0]
 del answers[:]
 shutil.rmtree(os.path.join(usb, 'logs'))
-device.diagnostics()        # no command answers: the export still succeeds
+device.diagnostics()        # no command answers: the export still succeeds and says why
+folder = next(os.path.join(usb, 'logs', n) for n in os.listdir(os.path.join(usb, 'logs')) if n[0] == '2')
+for name in ('carplay-services.txt', 'display-surfaces.json', 'udp6.txt'):
+    assert io.open(os.path.join(folder, name), encoding='utf-8').read().startswith('Not available: '), name
 print('ENGINE_OK python %d.%d %s' % (sys.version_info[0], sys.version_info[1], os.path.basename(release)))
